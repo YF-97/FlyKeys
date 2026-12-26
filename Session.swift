@@ -129,12 +129,12 @@ extension Tool {
         }
     }
     func detach(){
-        compatible=false;supportsVertical=false;hideHints()
+        compatible=false;supportsVertical=false;supportsTrace=false;hideHints()
         releaseControl()
         revealPointer()
         turn=Handoff()
         removeTap()
-        armed=false;blockedButton=nil;withheldButtons.removeAll()
+        armed=false;blockedButton=nil;withheldButtons.removeAll();withheldEscape=false
         channel.close()
         resetMotion()
         let old=link;link=nil;old?.receive={_ in};old?.close();rtt="—";pings.removeAll()

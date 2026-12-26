@@ -33,18 +33,20 @@ final class Tool:NSObject,NSApplicationDelegate {
     let bar=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
     var listener:NWListener?, link:Link?, tap:CFMachPort?
     var side=Side.right, speed=1.0
-    var supportsVertical=false
+    var supportsVertical=false,supportsTrace=false
     var screens=[Monitor](),portals=[Portal](),route=Route(),layoutKey=""
     var edgesEnabled=true, protectCorners=true, hintEnabled=false, localTakeover=true
     var hintWindows=[NSWindow]()
-    var withheldButtons=Set<Int64>()
+    var withheldButtons=Set<Int64>(),withheldEscape=false
     lazy var edgeUI=EdgeSettings()
     var timing=TurnTiming()
     let probe=VisibilityProbe()
     var pings=[Double]()
     var turn=Handoff(),hiddenByUs=false,compatible=false,paused=true
     var remote:Bool {turn.active}
-    var preparing=false,bufferedDelta=CGPoint.zero,nextVisibilityCheck=0.0
+    var preparing=false,waitingInput=TransferBuffer(),ackDeadline=0.0,nextVisibilityCheck=0.0
+    let positionProbe=PositionProbe()
+    var lastPositionCheck=0.0,lockRevision:UInt64=0
     lazy var shield=CursorShield()
     var safeAt=0.0,blockedButton:Int64?
     var channel=MotionChannel(),motion=Motion(),pendingMove:Data?,checkpoint:DispatchWorkItem?
@@ -159,27 +161,54 @@ final class Tool:NSObject,NSApplicationDelegate {
             timing.input.add(now()-Double(e.timestamp)*1e-9)
         }
         if downs.contains(t) && !allowPress(e){return true}
-        if preparing {
-            if moves.contains(t) {bufferedDelta.x+=dx*speed;bufferedDelta.y+=dy*speed}
-            return true
+        if !preparing {
+            guard shield.focused,lockFresh() else{releaseControl();return true}
         }
-        if moves.contains(t){
-            if abs(e.location.x-parked.x)>1 || abs(e.location.y-parked.y)>1 {
-                checkPointer()
-                guard remote else{return true}
+        let input:TransferInput
+        if moves.contains(t) {
+            if !preparing {
+                if abs(e.location.x-parked.x)>1 || abs(e.location.y-parked.y)>1 {
+                    pollPosition()
+                }
+                e.location=parked
             }
-            e.location=parked
-            moveRemote(dx*speed,dy*speed)
-        } else if types.contains(t),let bytes=e.data {
-            flushMotion()
-            motion.advance()
-            link?.send(turn.wrap(Data([3])+(bytes as Data)))
+            input = .move(dx*speed,dy*speed)
+        } else {
+            guard types.contains(t),let bytes=e.data else{releaseControl();return true}
+            input = .event(bytes as Data)
+        }
+        if turn.pending || preparing {
+            if !waitingInput.append(input) {releaseControl()}
+        } else {
+            forward(input)
         }
         return true
     }
+    func forward(_ input:TransferInput){
+        switch input {
+        case let .move(dx,dy):moveRemote(dx,dy)
+        case let .event(bytes):
+            flushMotion()
+            motion.advance()
+            link?.send(turn.wrap(Data([3])+bytes))
+        }
+    }
+    func confirmTransfer(_ reply:Data) {
+        guard turn.pending,!preparing else{return}
+        guard now()<=ackDeadline,locked(),lockFresh() else{releaseControl();return}
+        if supportsTrace && reply.count==17 {
+            let spec=coords(reply)
+            guard let trace=ReturnTrace(side:side,position:spec.x,length:spec.y) else{releaseControl();return}
+            motion.trace=trace
+        } else if reply.count != 1 {releaseControl();return}
+        turn.acknowledge()
+        timing.confirmed=now()
+        for input in waitingInput.take(){forward(input)}
+        controlLog.notice("host acknowledged \(self.turn.id)")
+    }
     func enter(_ b:CGRect,_ p:CGPoint)->Bool{
         hideHints()
-        timing=TurnTiming()
+        timing=TurnTiming();timing.started=now()
         anchor=side.point(b,side.along(p),inset:24)
         resetMotion()
         turn.initiate()
@@ -190,7 +219,7 @@ final class Tool:NSObject,NSApplicationDelegate {
         let n=turn.id
         controlLog.notice("host requested \(n)")
         link?.send(turn.wrap(frame(1,Double(side.rawValue),(side.along(p)-side.start(b))/side.length(b))))
-        if bufferedDelta != .zero {moveRemote(bufferedDelta.x,bufferedDelta.y)}
+        ackDeadline=now()+0.8
         DispatchQueue.main.asyncAfter(deadline:.now()+0.8){[weak self, weak activeLink=link] in
             guard let self,let activeLink,self.link===activeLink,self.turn.pending,self.turn.id==n else{return}
             controlLog.error("handoff timeout")
@@ -226,6 +255,7 @@ final class Tool:NSObject,NSApplicationDelegate {
             guard install() else{stop();status="请授权辅助功能和输入监控";refresh();return}
             compatible=true
             link?.send(Data([14,4]))
+            link?.send(Data([15,1]))
             rearm()
             if let link {configureMotion(link)}
             status=receiver ? "主机已连接":"平板已连接"
@@ -235,6 +265,7 @@ final class Tool:NSObject,NSApplicationDelegate {
         }
         guard online else{return}
         if d==Data([14,4]) {supportsVertical=true;refresh();return}
+        if d==Data([15,1]) {supportsTrace=true;return}
         if !receiver && k==12 {channel.connect(d,link?.c.currentPath?.remoteEndpoint);return}
         if !receiver && k==13 {
             if channel.lastAck<0 {controlLog.notice("motion datagrams confirmed")}
@@ -261,8 +292,8 @@ final class Tool:NSObject,NSApplicationDelegate {
         let started=now()
         for item in batch {
             timing.delivery.add(started-item.arrival)
-            guard let (n,d)=Handoff.parse(item.frame),turn.id==n,let delta=motion.read(d) else{continue}
-            guard applyMotion(delta) else{return}
+            guard let (n,d)=Handoff.parse(item.frame),turn.id==n,d.first==11 || supportsTrace,let delta=motion.read(d) else{continue}
+            guard applyMotion(delta,crossed:motion.crossed) else{return}
             if !merge {postMove(delta)}
             accepted+=1
         }
@@ -272,10 +303,10 @@ final class Tool:NSObject,NSApplicationDelegate {
         }
         if accepted>0 {timing.inject.add(now()-started)}
     }
-    func applyMotion(_ v:CGPoint)->Bool {
+    func applyMotion(_ v:CGPoint,crossed:Bool=false)->Bool {
         timing.received(now())
         pos.x+=v.x;pos.y+=v.y
-        if buttons.isEmpty && held.isEmpty && side.returns(pos,area) {
+        if buttons.isEmpty && held.isEmpty && (crossed || side.returns(pos,area)) {
             releaseControl();return false
         }
         pos.x=clamp(pos.x,area.minX,area.maxX-1)
@@ -288,17 +319,17 @@ final class Tool:NSObject,NSApplicationDelegate {
         if let e=CGEvent(mouseEventSource:nil,mouseType:kind,mouseCursorPosition:pos,mouseButton:CGMouseButton(rawValue:UInt32(clamping:n)) ?? .left){
             e.setDoubleValueField(.mouseEventDeltaX,value:v.x)
             e.setDoubleValueField(.mouseEventDeltaY,value:v.y)
-            e.flags=held.values.reduce(CGEventFlags()){ $0.union($1.flags) }
+            e.flags=ModifierKeys.flags(held)
             post(e)
         }
     }
     func inject(_ d:Data){
         guard let k=d.first else{return}
-        if k==11 || (k==2 && d.count==17) {
-            guard let v:CGPoint = k==11 ? motion.read(d):coords(d) else{return}
+        if k==11 || (k==16 && supportsTrace) || (k==2 && d.count==17) {
+            guard let v:CGPoint = k==2 ? coords(d):motion.read(d) else{return}
             guard v.x.isFinite,v.y.isFinite else{return}
             let started=now()
-            guard applyMotion(v) else{return}
+            guard applyMotion(v,crossed:k==16 && motion.crossed) else{return}
             postMove(v)
             timing.inject.add(now()-started)
         } else if k==3,let e=CGEvent(withDataAllocator:nil, data:Data(d.dropFirst()) as CFData),types.contains(e.type),!moves.contains(e.type){
@@ -307,7 +338,7 @@ final class Tool:NSObject,NSApplicationDelegate {
             let button=Int(e.getIntegerValueField(.mouseEventButtonNumber))
             if e.type == .keyDown {held[key]=e}
             if e.type == .keyUp {held[key]=nil}
-            if e.type == .flagsChanged && key != 57 {held[key]=held[key]==nil ? e:nil}
+            if e.type == .flagsChanged {ModifierKeys.update(e,&held)}
             if downs.contains(e.type) || ups.contains(e.type){
                 guard let local=CGEvent(mouseEventSource:nil,mouseType:e.type,mouseCursorPosition:pos,mouseButton:CGMouseButton(rawValue:UInt32(clamping:button)) ?? .left) else{return}
                 local.flags=e.flags

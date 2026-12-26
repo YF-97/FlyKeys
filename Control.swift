@@ -52,16 +52,28 @@ extension Tool {
         if e.getIntegerValueField(.eventSourceUserData)==injected{return false}
         let button=e.getIntegerValueField(.mouseEventButtonNumber)
         if ups.contains(e.type),withheldButtons.remove(button) != nil {return true}
+        if moves.contains(e.type),e.type != .mouseMoved,withheldButtons.contains(button) {return true}
         if downs.contains(e.type) {withheldButtons.remove(button)}
-        // Esc is always available locally, even when click takeover is disabled.
+        let escape=(e.type == .keyDown || e.type == .keyUp) && e.getIntegerValueField(.keyboardEventKeycode)==53
+        if escape && withheldEscape {
+            if e.type == .keyUp {withheldEscape=false;return true}
+            if e.getIntegerValueField(.keyboardEventAutorepeat) != 0 {return true}
+            withheldEscape=false
+        }
         if remote {
-            if downs.contains(e.type) && !localTakeover {withheldButtons.insert(button);return true}
-            if downs.contains(e.type) || (e.type == .keyDown && e.getIntegerValueField(.keyboardEventKeycode)==53) {
-                controlLog.notice("pad local takeover")
-                releaseControl()
-            }else if moves.contains(e.type) || e.type == .scrollWheel || ups.contains(e.type) {
-                return true
+            // The first click takes control only. Do not click the UI under
+            // a pointer positioned by another person, or leak half a drag.
+            if downs.contains(e.type) {
+                withheldButtons.insert(button)
+                if !localTakeover {return true}
+            } else if escape && e.type == .keyDown {
+                withheldEscape=true
+            } else {
+                return moves.contains(e.type) || e.type == .scrollWheel || ups.contains(e.type)
             }
+            controlLog.notice("pad local takeover")
+            releaseControl();revealPointer()
+            return true
         }
         if moves.contains(e.type) || downs.contains(e.type) || e.type == .keyDown {revealPointer()}
         return false
@@ -78,13 +90,15 @@ extension Tool {
             pos=side.entry(area,p.y)
             revealPointer()
             guard CGWarpMouseCursorPosition(pos) == .success else{releaseControl();return}
-            link?.send(turn.wrap(Data([7])))
+            let offset=side.axis(pos)-side.axis(area.origin)
+            let length=side.vertical ? area.height:area.width
+            link?.send(turn.wrap(supportsTrace ? frame(7,offset,length):Data([7])))
             controlLog.notice("pad accepted \(n)")
             refreshIcon();return
         }
         guard remote,turn.id==n else{return}
         if kind==4 {leave();return}
-        if kind==7 && !receiver {turn.acknowledge();controlLog.notice("host acknowledged \(n)");return}
+        if kind==7 && !receiver {confirmTransfer(payload);return}
         if receiver {inject(payload)}
     }
 }

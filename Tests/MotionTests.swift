@@ -19,7 +19,34 @@ import Network
             if i%5==0 {precondition(r.read(d)==CGPoint(x:6.25,y:-2.5))}
         }
         print("motion loss, duplicate, ordering, click boundary passed")
-        let frame=Data([10])+Data(repeating:0,count:8)+after
+        var newest=after
+        for side in Side.allCases {
+            var sender=Motion(),peer=Motion()
+            let start=side.sign>0 ? 5.0:994.0
+            sender.trace=ReturnTrace(side:side,position:start,length:1000)!
+            func step(_ amount:Double)->Data {
+                let d=amount*side.sign
+                return sender.add(side.vertical ? 0:d,side.vertical ? d:0)
+            }
+            let crossing=step(-9)
+            let reversal=step(9)
+            precondition(crossing.first==16 && reversal.first==16)
+            precondition(peer.read(reversal) != nil && peer.crossed)
+            precondition(peer.read(crossing)==nil && peer.read(reversal)==nil)
+            sender.advance();peer.advance()
+            let away=step(2000)
+            precondition(peer.read(away) != nil && !peer.crossed)
+            precondition(peer.read(reversal)==nil && !peer.crossed)
+            let near=step(-998)
+            precondition(peer.read(near) != nil && !peer.crossed)
+            _=step(-4)
+            newest=step(10)
+            precondition(peer.read(newest) != nil && peer.crossed)
+            precondition(ReturnTrace(side:side,position:Double.nan,length:1000)==nil)
+            precondition(ReturnTrace(side:side,position:0,length:0)==nil)
+        }
+        print("four-way reversal after loss, reordering, far-edge clamp and event barrier passed")
+        let frame=Data([10])+Data(repeating:0,count:8)+newest
         server.sendOffer={d in
             client.connect(d,.hostPort(host:"127.0.0.1",port:48576))
             send(frame)

@@ -3,25 +3,51 @@ import Network
 import CryptoKit
 import CoreGraphics
 
+// The pad supplies the entry offset and length of the return axis on ACK.
+// Integrate each physical step, including clamping at the opposite edge.
+// A reversal cannot erase an earlier crossing from the cumulative packets.
+struct ReturnTrace {
+    let side:Side,length:Double
+    private(set) var position:Double
+    init?(side:Side,position:Double,length:Double){
+        guard length.isFinite,length>=6,length<=1_000_000,
+              position.isFinite,position>=0,position<=length-1 else{return nil}
+        self.side=side;self.length=length;self.position=position
+    }
+    mutating func step(_ dx:Double,_ dy:Double)->(Double,Double,Bool){
+        let old=position
+        let raw=old+(side.vertical ? dy:dx)
+        let crossed=side.sign>0 ? raw<0:raw>=length
+        position=min(length-1,max(0,raw))
+        return side.vertical ? (dx,position-old,crossed):(position-old,dy,crossed)
+    }
+}
+
 // A cumulative displacement within one uninterrupted run of mouse movements.
 // Button, key and wheel events advance the segment on the ordered channel.
 struct Motion {
     var segment:UInt64=0, sequence:UInt64=0
     var x=0.0,y=0.0
-    mutating func advance(){self=Motion(segment:segment &+ 1)}
+    var trace:ReturnTrace?
+    private(set) var crossed=false
+    mutating func advance(){
+        segment &+= 1;sequence=0;x=0;y=0;crossed=false
+    }
     mutating func add(_ dx:Double,_ dy:Double)->Data{
         sequence &+= 1
-        x+=dx;y+=dy
+        if let (a,b,hit)=trace?.step(dx,dy) {
+            x+=a;y+=b;crossed = crossed || hit
+        } else {x+=dx;y+=dy}
         let fields=[segment,sequence,x.bitPattern,y.bitPattern]
-        return Data([11])+fields.withUnsafeBytes{Data($0)}
+        return Data([crossed ? 16:11])+fields.withUnsafeBytes{Data($0)}
     }
     mutating func read(_ data:Data)->CGPoint?{
-        guard data.count==33,data.first==11 else{return nil}
+        guard data.count==33,data.first==11 || data.first==16 else{return nil}
         func get(_ i:Int)->UInt64{data.withUnsafeBytes{$0.loadUnaligned(fromByteOffset:1+i*8,as:UInt64.self)}}
         let n=get(1),a=Double(bitPattern:get(2)),b=Double(bitPattern:get(3))
         guard get(0)==segment,n>sequence,a.isFinite,b.isFinite,abs(a)<1e10,abs(b)<1e10 else{return nil}
         let delta=CGPoint(x:a-x,y:b-y)
-        x=a;y=b;sequence=n
+        x=a;y=b;sequence=n;crossed=data.first==16
         return delta
     }
 }
@@ -70,7 +96,7 @@ private final class DatagramReader {
             guard error==nil,let data,data.count==70,
                   let box=try? ChaChaPoly.SealedBox(combined:data),
                   let plain=try? ChaChaPoly.open(box,using:self.key),
-                  plain.first==10,plain[9]==11 else{
+                  plain.first==10,plain[9]==11 || plain[9]==16 else{
                 self.c.cancel()
                 DispatchQueue.main.async {self.ended()}
                 return

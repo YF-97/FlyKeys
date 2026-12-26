@@ -15,6 +15,7 @@ struct Timing {
     var report:String {"\(count)/\(Int(peak*1000))/\(over20)/\(over50)/\(over100)"}
 }
 struct TurnTiming {
+    var position=Timing(),press=Timing(),started=0.0,confirmed=0.0
     var input=Timing(),send=Timing(),probe=Timing(),timer=Timing(),heartbeat=Timing()
     var arrival=Timing(),inject=Timing(),delivery=Timing()
     var lastTimer=0.0,lastMotion=0.0,merged=0
@@ -29,7 +30,7 @@ struct TurnTiming {
     }
     func log(_ receiver:Bool){
         let text=receiver ? "pad motionGap=\(arrival.report) udpQueue=\(delivery.report) inject=\(inject.report) merged=\(merged)" :
-            "host inputLag=\(input.report) sendCall=\(send.report) cursorProbe=\(probe.report) mainTick=\(timer.report) rtt=\(heartbeat.report)"
+            "host handoffMs=\(confirmed>started ? Int((confirmed-started)*1000):-1) location=\(position.report) clickCheck=\(press.report) inputLag=\(input.report) sendCall=\(send.report) cursorProbe=\(probe.report) mainTick=\(timer.report) rtt=\(heartbeat.report)"
         controlLog.notice("timing samples/maxMs/20+/50+/100+ \(text,privacy:.public)")
     }
 }

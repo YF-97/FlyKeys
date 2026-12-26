@@ -57,6 +57,25 @@ final class VisibilityProbe {
         return !rows.contains {($0["kCGWindowLayer"] as? Int)==level && ($0["kCGWindowAlpha"] as? Double ?? 1)>0}
     }
 }
+// Reading the global position can block inside WindowServer. Keep one
+// request outstanding, on a different queue from window-list enumeration.
+final class PositionProbe {
+    private let queue=DispatchQueue(label:"studio.yunfei.position",qos:.userInteractive)
+    private var running=false
+    func request(_ done:@escaping (CGPoint?,Double)->Void){
+        guard !running else{return}
+        running=true
+        queue.async {
+            let start=now()
+            let p=CGEvent(source:nil)?.location
+            let cost=now()-start
+            DispatchQueue.main.async {
+                self.running=false
+                done(p,cost)
+            }
+        }
+    }
+}
 extension Tool {
     // Re-arm only inside a display. A menu dismissal or stale movement
     // at the edge cannot export control on a newly established connection.
@@ -70,7 +89,7 @@ extension Tool {
     func beginCapture(_ b:CGRect,_ p:CGPoint){
         let origin=side.start(b)
         parked=side.point(b,clamp(floor(side.along(p)),origin+26,origin+side.length(b)-26),inset:2)
-        preparing=true;bufferedDelta = .zero;corrections=0
+        preparing=true;corrections=0
         let n=turn.id
         DispatchQueue.main.async { [weak self,weak activeLink=link] in
             guard let self,let activeLink,self.link===activeLink,self.preparing,self.turn.id==n else{return}
@@ -96,6 +115,7 @@ extension Tool {
                     self.preparing=false
                     guard self.locked() else{self.leave();return}
                     self.safeAt=now()
+                    self.lastPositionCheck=now()
                     self.nextVisibilityCheck=now()+0.1
                     controlLog.notice("foreground confirmed; cursor layer absent")
                     self.startTransfer(b,p)
@@ -109,12 +129,17 @@ extension Tool {
         guard !preparing,hiddenByUs,shield.focused,let p=CGEvent(source:nil)?.location else{return false}
         return abs(p.x-parked.x)<=1 && abs(p.y-parked.y)<=1
     }
+    func lockFresh()->Bool {
+        let t=now()
+        return hiddenByUs && t<=nextVisibilityCheck+0.25 && t<=lastPositionCheck+0.15
+    }
     func checkPointer(){
         guard remote,!receiver,!preparing else{return}
-        if !shield.focused || now()>nextVisibilityCheck+0.25 {
-            controlLog.error("focus or visibility changed; release")
+        guard shield.focused,lockFresh() else{
+            controlLog.error("focus changed or pointer check overdue; release")
             releaseControl();return
         }
+        pollPosition()
         if now()>=nextVisibilityCheck {
             let n=turn.id
             probe.request { [weak self,weak activeLink=link] hidden,cost in
@@ -128,7 +153,21 @@ extension Tool {
                 self.nextVisibilityCheck=now()+0.1
             }
         }
-        guard !locked() else{return}
+    }
+    func pollPosition(){
+        guard now()-lastPositionCheck>=0.005 else{return}
+        let n=turn.id,revision=lockRevision
+        positionProbe.request { [weak self,weak activeLink=link] p,cost in
+            guard let self,let activeLink,self.link===activeLink,self.remote,!self.preparing,
+                  self.turn.id==n,self.lockRevision==revision else{return}
+            self.timing.position.add(cost)
+            guard let p,self.shield.focused,self.lockFresh() else{self.releaseControl();return}
+            self.lastPositionCheck=now()
+            if abs(p.x-self.parked.x)>1 || abs(p.y-self.parked.y)>1 {self.correctDrift()}
+        }
+    }
+    func correctDrift(){
+        lockRevision &+= 1
         corrections+=1
         if corrections==1 {controlLog.notice("local cursor drift detected; reasserting lock")}
         safeAt=now()+0.10
@@ -141,7 +180,9 @@ extension Tool {
     }
     func allowPress(_ e:CGEvent)->Bool {
         // Never authorize a button-down from a cached asynchronous observation.
-        guard !turn.pending,now()>=safeAt,locked(),VisibilityProbe.cursorAbsent(),locked() else{
+        let start=now()
+        defer {timing.press.add(now()-start)}
+        guard !turn.pending,now()>=safeAt,lockFresh(),locked(),VisibilityProbe.cursorAbsent(),locked(),lockFresh() else{
             blockedButton=e.getIntegerValueField(.mouseEventButtonNumber)
             controlLog.error("unsafe click blocked; returning to host")
             releaseControl()
@@ -152,7 +193,7 @@ extension Tool {
     func unlock(){
         cursorTimer?.invalidate();cursorTimer=nil
         CGAssociateMouseAndMouseCursorPosition(1)
-        preparing=false
+        preparing=false;lockRevision &+= 1
         CGWarpMouseCursorPosition(anchor)
         revealPointer()
         shield.close()
@@ -174,10 +215,11 @@ extension Tool {
     func moveRemote(_ dx:Double,_ dy:Double){
         let start=now()
         defer {timing.send.add(now()-start)}
-        guard channel.negotiated else{link?.send(turn.wrap(frame(2,dx,dy)));return}
+        guard channel.negotiated || motion.trace != nil else{link?.send(turn.wrap(frame(2,dx,dy)));return}
+        let firstCrossing = !motion.crossed
         let d=turn.wrap(motion.add(dx,dy))
         pendingMove=d
-        if !channel.send(d) || now()-channel.lastAck>1 || now()-lastCheckpoint>=0.012 {flushMotion()}
+        if !channel.send(d) || (firstCrossing && motion.crossed) || now()-channel.lastAck>1 || now()-lastCheckpoint>=0.012 {flushMotion()}
         else if checkpoint==nil {
             let item=DispatchWorkItem{[weak self] in self?.flushMotion()}
             checkpoint=item
@@ -190,6 +232,7 @@ extension Tool {
     }
     func resetMotion(){
         checkpoint?.cancel();checkpoint=nil;pendingMove=nil
+        waitingInput=TransferBuffer();ackDeadline=0
         motion=Motion();lastCheckpoint=0
     }
 }

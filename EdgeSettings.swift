@@ -76,7 +76,7 @@ final class EdgeSettings {
         let esc=NSTextField(labelWithString:"平板按 Esc 始终可收回控制")
         esc.font = .systemFont(ofSize:12);esc.textColor = .secondaryLabelColor
         add(esc,239,93,276,22)
-        takeover.toolTip="开启后，平板本地点击可让主机收回光标。关闭后，主机控制期间忽略本地鼠标。平板键鼠始终不会反向控制主机。"
+        takeover.toolTip="开启后，平板本地第一次点击只收回控制，第二次点击才操作内容。关闭后，主机控制期间忽略本地鼠标。平板键鼠始终不会反向控制主机。"
     }
 }
 extension Tool {
