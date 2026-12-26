@@ -2,8 +2,8 @@
   <img src="Artwork/FlyKeys.iconset/icon_256x256.png" width="116" alt="云飞键鼠图标">
   <h1>云飞键鼠 · FlyKeys</h1>
   <p><strong>鼠标滑到平板上，键盘也跟着过去。</strong></p>
-  <p>Swift 原生应用 · 约 1 MiB · 局域网直连 · ARM64 macOS</p>
-  <p><a href="https://github.com/YF-97/FlyKeys/releases/download/v0.3.3/FlyKeys-0.3.3-arm64.dmg"><strong>下载 macOS 安装包</strong></a>　·　<a href="https://github.com/YF-97/FlyKeys/releases/latest">版本说明与校验文件</a>　·　<a href="#快速上手">快速上手</a></p>
+  <p>Swift 原生应用 · 约 1.38 MiB · 局域网直连 · ARM64 macOS</p>
+  <p><a href="https://github.com/YF-97/FlyKeys/releases/download/v0.4.0/FlyKeys-0.4.0-arm64.dmg"><strong>下载 macOS 安装包</strong></a>　·　<a href="https://github.com/YF-97/FlyKeys/releases/latest">版本说明与校验文件</a>　·　<a href="#快速上手">快速上手</a></p>
 </div>
 
 我给小米平板 6S Pro 装上 macOS 之后，桌上就多了一台能独立干活的电脑。可每次想在平板上搜个东西、回条消息，还得把手从 Mac 的键鼠上挪开。
@@ -16,18 +16,18 @@ FlyKeys 最初为小米平板 6S Pro（sheng）通过 [UniXNU](https://github.co
 
 ## 小到什么程度？
 
-| 项目 | FlyKeys 0.3.3 实测 |
+| 项目 | 实测值 |
 | --- | ---: |
-| DMG 下载大小 | 1,044,748 字节，约 1 MiB |
-| 应用包内文件合计 | 1,255,009 字节，约 1.20 MiB |
-| 已连接待机 CPU | 平均 0.46%，采样范围 0.1%～0.7% |
-| 已连接待机内存 | 约 33 MB |
+| 0.4.0 DMG 下载大小 | 1,450,516 字节，约 1.38 MiB |
+| 0.4.0 应用包内文件合计 | 1,391,489 字节，约 1.33 MiB |
+| 0.3.3 已连接待机 CPU | 平均 0.46%，采样范围 0.1%～0.7% |
+| 0.3.3 已连接待机内存 | 约 33 MB |
 
-测试主机为 Apple M1 Pro，macOS 26.5.2，连接运行 macOS 的小米平板 6S Pro。用 macOS 的 `top` 每秒采样一次，跳过首帧，统计主机端 FlyKeys 进程的 30 个样本。期间保持连接，没有跨屏操作。持续移动、拖拽时的占用会变化，表中也没有计入平板端的资源消耗。
+CPU 和内存数据来自 0.3.3，0.4.0 尚未复测。测试主机为 Apple M1 Pro，macOS 26.5.2，连接运行 macOS 的小米平板 6S Pro。用 macOS 的 `top` 每秒采样一次，跳过首帧，统计主机端 FlyKeys 进程的 30 个样本。期间保持连接，没有跨屏操作。持续移动、拖拽时的占用会变化，表中也没有计入平板端的资源消耗。
 
 ## 用起来有什么不同？
 
-- **一套键鼠能共享，两套键鼠也能各用各的。** 主机的键鼠可以滑过去操作平板，平板自己接的键盘和鼠标只控制平板，不会反过来控制主机。即使主机正在操作平板，用平板自己的鼠标点一下，主机光标就会回到 Mac，两边可以继续独立使用，不用断开连接。
+- **一套键鼠能共享，两套键鼠也能各用各的。** 主机的键鼠可以滑过去操作平板，平板自己接的键盘和鼠标只控制平板，不会反过来控制主机。默认设置下，即使主机正在操作平板，用平板自己的鼠标点一下，主机光标就会回到 Mac，两边可以继续独立使用，不用断开连接。
 - **三块屏也能接着滑。** 在主机各块屏幕之间正常移动，只有到达指定方向、没有相邻屏幕的外沿才会切换。0.4.0 支持上下左右四个方向，可自动适应排列，也可只选其中一块屏幕。竖屏和不同缩放比例可以混用。
 - **配对只需核对一次。** Bonjour 自动发现，首次核对两端显示的字符后点允许。重开应用会寻找已配对设备，不用每次输入 IP 或配对码。
 - **不用传画面。** 两台设备各自渲染桌面，只传键鼠输入和必要的连接信息。不需要云账号，不同步文件或剪贴板。
@@ -49,7 +49,7 @@ FlyKeys 最初为小米平板 6S Pro（sheng）通过 [UniXNU](https://github.co
 
 ## 快速上手
 
-1. 两端下载同一个 [FlyKeys DMG](https://github.com/YF-97/FlyKeys/releases/download/v0.3.3/FlyKeys-0.3.3-arm64.dmg)，将「云飞键鼠」拖进「应用程序」，分别打开。
+1. 两端下载同一个 [FlyKeys DMG](https://github.com/YF-97/FlyKeys/releases/download/v0.4.0/FlyKeys-0.4.0-arm64.dmg)，将「云飞键鼠」拖进「应用程序」，分别打开。
 2. 在系统提示时允许「辅助功能」和「局域网」。主机还需要「输入监控」。授权后按提示重开应用。
 3. 接收端选「平板 · 等待主机」，有实体键鼠的一端选「主机 · 发现平板」。仅在自己发起连接、两端字符一致时点允许。
 4. 在主机设置里选择平板所在方向，默认在右边。把鼠标滑过主机的外沿试试。松开鼠标按键和修饰键，从平板的入口边缘反向滑回。
@@ -77,7 +77,7 @@ FlyKeys 最初为小米平板 6S Pro（sheng）通过 [UniXNU](https://github.co
 下载 DMG 和同名 `.sha256` 文件，放到同一目录后运行
 
 ```bash
-shasum -a 256 -c FlyKeys-0.3.3-arm64.dmg.sha256
+shasum -a 256 -c FlyKeys-0.4.0-arm64.dmg.sha256
 ```
 
 ## 从源码构建
