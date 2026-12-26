@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>studio.yunfei.FlyKeys</string>
+<key>CFBundleExecutable</key><string>FlyKeys</string>
+<key>CFBundleName</key><string>云飞键鼠</string>
+<key>CFBundleIconFile</key><string>FlyKeys.icns</string>
+<key>CFBundleVersion</key><string>6</string>
+<key>CFBundleShortVersionString</key><string>0.3.3</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>LSUIElement</key><true/>
+<key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>NSBonjourServices</key><array><string>_flykeys._tcp</string></array>
+<key>NSLocalNetworkUsageDescription</key><string>通过局域网在配对的两台设备之间共享键盘和鼠标。</string>
+</dict></plist>

@@ -1,0 +1,10 @@
+.cache/
+.empty
+.overlay.json
+dist/
+build/
+*.log
+.DS_Store
+scratch/
+
+.signing-requirement

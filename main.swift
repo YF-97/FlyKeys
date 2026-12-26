@@ -1,0 +1,273 @@
+import AppKit
+import Network
+
+let port:NWEndpoint.Port=48576
+func now()->Double {ProcessInfo.processInfo.systemUptime}
+func display(_ s:NSScreen)->CGRect {
+    CGDisplayBounds((s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as! NSNumber).uint32Value)
+}
+func clamp(_ x:Double,_ a:Double,_ b:Double)->Double {min(b,max(a,x))}
+func frame(_ kind:UInt8,_ x:Double,_ y:Double)->Data {
+    let pair=[x,y]
+    return Data([kind])+pair.withUnsafeBytes{Data($0)}
+}
+func coords(_ d:Data)->CGPoint {
+    d.withUnsafeBytes{CGPoint(x:$0.loadUnaligned(fromByteOffset:1,as:Double.self),y:$0.loadUnaligned(fromByteOffset:9,as:Double.self))}
+}
+func addresses()->String {
+    var head:UnsafeMutablePointer<ifaddrs>?
+    guard getifaddrs(&head)==0 else{return "无网络"}
+    defer {freeifaddrs(head)}
+    var ips=[String]()
+    var p=head
+    while let i=p?.pointee {
+        p=i.ifa_next
+        guard let a=i.ifa_addr, a.pointee.sa_family==AF_INET, i.ifa_flags & UInt32(IFF_LOOPBACK)==0 else {continue}
+        var buf=[CChar](repeating:0,count:64)
+        if getnameinfo(a,socklen_t(a.pointee.sa_len),&buf,64,nil,0,NI_NUMERICHOST)==0 {ips.append(String(cString:buf))}
+    }
+    return ips.joined(separator:" / ")
+}
+let moves:[CGEventType]=[.mouseMoved,.leftMouseDragged,.rightMouseDragged,.otherMouseDragged]
+let downs:[CGEventType]=[.leftMouseDown,.rightMouseDown,.otherMouseDown]
+let ups:[CGEventType]=[.leftMouseUp,.rightMouseUp,.otherMouseUp]
+let types=moves+downs+ups+[.scrollWheel,.keyDown,.keyUp,.flagsChanged]
+final class Tool:NSObject,NSApplicationDelegate {
+    let bar=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
+    var listener:NWListener?, link:Link?, tap:CFMachPort?
+    var right=true, speed=1.0
+    var turn=Handoff(),hiddenByUs=false,compatible=false,paused=true
+    var remote:Bool {turn.active}
+    var preparing=false,bufferedDelta=CGPoint.zero,nextVisibilityCheck=0.0
+    lazy var shield=CursorShield()
+    var safeAt=0.0,blockedButton:Int64?
+    var channel=MotionChannel(),motion=Motion(),pendingMove:Data?,checkpoint:DispatchWorkItem?
+    var lastCheckpoint=0.0,armed=false,parked=CGPoint.zero,cursorTimer:Timer?,corrections=0
+    var tapSource:CFRunLoopSource?
+    var lastToggle = -10.0
+    var anchor=CGPoint.zero, pos=CGPoint.zero, area=CGRect.zero
+    var status="未连接", rtt="—", ping=0.0
+    var held=[Int:CGEvent](), buttons=[Int:CGEvent]()
+    var role="",manualIP="",secret:String?,candidate:Data?,exchange:Exchange?,prompt:NSAlert?
+    var browser:NWBrowser?,endpoints=[NWEndpoint](),attempt=0,retry=0.0
+    var localOK=false,otherOK=false
+    var receiver:Bool {role=="pad"}
+    var online:Bool {!paused && compatible && secret != nil && link?.ready==true}
+    var panel:NSWindow?
+    let connectionButton=ConnectionButton()
+    let stateItem=NSMenuItem(), connectionItem=NSMenuItem()
+    var connectionTitle:String {role.isEmpty ? "立即连接":"停止连接"}
+    let summary=NSTextField(labelWithString:""),ipLabel=NSTextField(labelWithString:""),address=NSTextField()
+    let direction=NSPopUpButton(),rates=NSPopUpButton()
+    let showIcon=NSButton(checkboxWithTitle:"在菜单栏显示小图标",target:nil,action:nil)
+    var bounds=[CGRect]()
+    var ignoreUntil=0.0
+    func applicationDidFinishLaunching(_ notification:Notification){
+        editMenu()
+        setupStatusMenu()
+        if let mode=prefs.string(forKey:"role"){prefs.set(mode,forKey:"lastRole")}
+        else if prefs.string(forKey:"lastRole")==nil && readSecret() != nil && prefs.string(forKey:"ip") != nil {
+            prefs.set("host",forKey:"lastRole")
+        }
+        right = !prefs.bool(forKey:"left")
+        speed=prefs.object(forKey:"speed") as? Double ?? 1
+        screensChanged()
+        refresh()
+        if let mode=prefs.string(forKey:"role"){start(mode,prefs.string(forKey:"direct") ?? "")}else{settings()}
+        let timer=Timer(timeInterval:0.5,repeats:true){[weak self] _ in self?.tick()}
+        RunLoop.main.add(timer,forMode:.common)
+        NotificationCenter.default.addObserver(self,selector:#selector(screensChanged),name:NSApplication.didChangeScreenParametersNotification,object:nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(resetSleep),name:NSWorkspace.willSleepNotification,object:nil)
+    }
+    @objc func screensChanged(){
+        if remote {releaseControl()}
+        bounds=NSScreen.screens.map(display)
+    }
+    @objc func resetSleep(){resetNetwork()}
+    func applicationWillTerminate(_ notification:Notification){shutdown()}
+    @objc func quit(){NSApp.terminate(nil)}
+    func access(_ host:Bool)->Bool{
+        if !AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt":true] as CFDictionary){
+            status="请授权辅助功能后重开";refresh();return false
+        }
+        if host && !CGPreflightListenEventAccess(){_ = CGRequestListenEventAccess();status="请授权输入监控后重开";refresh();return false}
+        return true
+    }
+    func install()->Bool{
+        removeTap()
+        let mask=types.reduce(UInt64(0)){$0 | (UInt64(1)<<$1.rawValue)}
+        guard let t=CGEvent.tapCreate(tap:.cgSessionEventTap,place:.headInsertEventTap,options:.defaultTap,eventsOfInterest:mask,callback:{ _,kind,event,ptr in
+            let owner=Unmanaged<Tool>.fromOpaque(ptr!).takeUnretainedValue()
+            if kind == .tapDisabledByTimeout || kind == .tapDisabledByUserInput {
+                owner.releaseControl();if let t=owner.tap{CGEvent.tapEnable(tap:t,enable:true)};return Unmanaged.passUnretained(event)
+            }
+            if owner.receiver {return owner.localPadEvent(event) ? nil : Unmanaged.passUnretained(event)}
+            return owner.capture(event) ? nil : Unmanaged.passUnretained(event)
+        },userInfo:Unmanaged.passUnretained(self).toOpaque()) else{return false}
+        tap=t
+        tapSource=CFMachPortCreateRunLoopSource(nil,t,0)
+        CFRunLoopAddSource(CFRunLoopGetMain(),tapSource,.commonModes)
+        CGEvent.tapEnable(tap:t,enable:true)
+        return true
+    }
+    func removeTap(){
+        if let tap {CGEvent.tapEnable(tap:tap,enable:false)}
+        if let tapSource {CFRunLoopRemoveSource(CFRunLoopGetMain(),tapSource,.commonModes);CFRunLoopSourceInvalidate(tapSource)}
+        if let tap {CFMachPortInvalidate(tap)}
+        tapSource=nil;tap=nil
+    }
+    func capture(_ e:CGEvent)->Bool{
+        let t=e.type
+        let dx=e.getDoubleValueField(.mouseEventDeltaX)
+        let dy=e.getDoubleValueField(.mouseEventDeltaY)
+        if let button=blockedButton,e.getIntegerValueField(.mouseEventButtonNumber)==button {
+            if ups.contains(t){blockedButton=nil;return true}
+            if downs.contains(t){blockedButton=nil}
+            if moves.contains(t) && t != .mouseMoved {return true}
+        }
+        if t == .keyDown && e.flags.contains([.maskControl,.maskAlternate]){
+            let key=e.getIntegerValueField(.keyboardEventKeycode)
+            if [53,43].contains(key) {
+                if e.getIntegerValueField(.keyboardEventAutorepeat)==0 {
+                    if remote {releaseControl()}
+                    if key==43 {DispatchQueue.main.async{self.settings()}}
+                }
+                return true
+            }
+        }
+        if !remote {
+            guard t == .mouseMoved,online else{return false}
+            if !armed {armIfInside(e.location);return false}
+            guard now()>ignoreUntil,
+                  let b=edge(e.location,dx,bounds,right) else{return false}
+            return enter(b,e.location)
+        }
+        if downs.contains(t) && !allowPress(e){return true}
+        if preparing {
+            if moves.contains(t) {bufferedDelta.x+=dx*speed;bufferedDelta.y+=dy*speed}
+            return true
+        }
+        if moves.contains(t){
+            if abs(e.location.x-parked.x)>1 || abs(e.location.y-parked.y)>1 {
+                checkPointer()
+                guard remote else{return true}
+            }
+            e.location=parked
+            moveRemote(dx*speed,dy*speed)
+        } else if types.contains(t),let bytes=e.data {
+            flushMotion()
+            motion.advance()
+            link?.send(turn.wrap(Data([3])+(bytes as Data)))
+        }
+        return true
+    }
+    func enter(_ b:CGRect,_ p:CGPoint)->Bool{
+        anchor=CGPoint(x:right ? b.maxX-24:b.minX+24,y:p.y)
+        resetMotion()
+        turn.initiate()
+        beginCapture(b,p)
+        return true
+    }
+    func startTransfer(_ b:CGRect,_ p:CGPoint){
+        let n=turn.id
+        controlLog.notice("host requested \(n)")
+        link?.send(turn.wrap(frame(1,right ? 1:-1,(p.y-b.minY)/b.height)))
+        if bufferedDelta != .zero {moveRemote(bufferedDelta.x,bufferedDelta.y)}
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.8){[weak self, weak activeLink=link] in
+            guard let self,let activeLink,self.link===activeLink,self.turn.pending,self.turn.id==n else{return}
+            controlLog.error("handoff timeout")
+            self.releaseControl()
+        }
+        DispatchQueue.main.async{self.refresh()}
+    }
+    func leave(){
+        guard remote else{return}
+        controlLog.notice("release \(self.turn.id)")
+        resetMotion();turn.end();ignoreUntil=now()+0.25
+        if receiver {
+            for (_,e) in held {
+                if e.type != .flagsChanged {e.type = .keyUp}
+                e.flags=[];post(e)
+            }
+            for (_,e) in buttons {
+                if let i=downs.firstIndex(of:e.type){e.type=ups[i];e.location=pos;e.flags=[];post(e)}
+            }
+            held.removeAll();buttons.removeAll()
+            if online && !hidePointer(){
+                CGWarpMouseCursorPosition(CGPoint(x:area.maxX-1,y:area.midY))
+            }
+        } else {
+            unlock()
+        }
+        refresh()
+    }
+    func packet(_ d:Data){
+        guard let k=d.first else{return}
+        if d==Data([8,3]) && !compatible {
+            guard install() else{stop();status="请授权辅助功能和输入监控";refresh();return}
+            compatible=true
+            rearm()
+            if let link {configureMotion(link)}
+            status=receiver ? "主机已连接":"平板已连接"
+            if receiver {_=hidePointer()}
+            controlLog.notice("connected pad=\(self.receiver)")
+            refresh();return
+        }
+        guard online else{return}
+        if !receiver && k==12 {channel.connect(d,link?.c.currentPath?.remoteEndpoint);return}
+        if !receiver && k==13 {
+            if channel.lastAck<0 {controlLog.notice("motion datagrams confirmed")}
+            channel.lastAck=now();return
+        }
+        if k==5 && receiver {link?.send(Data([6]));return}
+        if k==6 && !receiver {
+            if now()-ping>0.04 {controlLog.notice("heartbeat RTT ms=\(Int((now()-self.ping)*1000))")}
+            rtt=String(format:"%.1f",(now()-ping)*1000)
+            summary.stringValue=status+"   "+rtt+" ms"
+            return
+        }
+        receiveControl(d)
+    }
+    func inject(_ d:Data){
+        guard let k=d.first else{return}
+        if k==11 || (k==2 && d.count==17) {
+            guard let v:CGPoint = k==11 ? motion.read(d):coords(d) else{return}
+            guard v.x.isFinite,v.y.isFinite else{return}
+            pos.x+=v.x;pos.y=clamp(pos.y+v.y,area.minY,area.maxY-1)
+            if buttons.isEmpty && held.isEmpty && (right ? pos.x<area.minX:pos.x>=area.maxX) {
+                releaseControl();return
+            }
+            pos.x=clamp(pos.x,area.minX,area.maxX-1)
+            let n=buttons.keys.min() ?? 0
+            let kind:CGEventType=buttons.isEmpty ? .mouseMoved:(n==0 ? .leftMouseDragged:n==1 ? .rightMouseDragged:.otherMouseDragged)
+            if let e=CGEvent(mouseEventSource:nil,mouseType:kind,mouseCursorPosition:pos,mouseButton:CGMouseButton(rawValue:UInt32(clamping:n)) ?? .left){
+                e.setDoubleValueField(.mouseEventDeltaX,value:v.x)
+                e.setDoubleValueField(.mouseEventDeltaY,value:v.y)
+                e.flags=held.values.reduce(CGEventFlags()){ $0.union($1.flags) }
+                post(e)
+            }
+        } else if k==3,let e=CGEvent(withDataAllocator:nil, data:Data(d.dropFirst()) as CFData),types.contains(e.type),!moves.contains(e.type){
+            motion.advance()
+            let key=Int(e.getIntegerValueField(.keyboardEventKeycode))
+            let button=Int(e.getIntegerValueField(.mouseEventButtonNumber))
+            if e.type == .keyDown {held[key]=e}
+            if e.type == .keyUp {held[key]=nil}
+            if e.type == .flagsChanged && key != 57 {held[key]=held[key]==nil ? e:nil}
+            if downs.contains(e.type) || ups.contains(e.type){
+                guard let local=CGEvent(mouseEventSource:nil,mouseType:e.type,mouseCursorPosition:pos,mouseButton:CGMouseButton(rawValue:UInt32(clamping:button)) ?? .left) else{return}
+                local.flags=e.flags
+                local.setIntegerValueField(.mouseEventClickState,value:e.getIntegerValueField(.mouseEventClickState))
+                local.setIntegerValueField(.mouseEventButtonNumber,value:Int64(button))
+                buttons[button]=downs.contains(e.type) ? local:nil
+                post(local);return
+            }
+            e.timestamp=DispatchTime.now().uptimeNanoseconds
+            e.location=pos;post(e)
+        }
+    }
+}
+let app=NSApplication.shared
+let tool=Tool()
+app.delegate=tool
+app.setActivationPolicy(.accessory)
+app.run()
