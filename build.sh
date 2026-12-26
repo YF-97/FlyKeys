@@ -15,7 +15,7 @@ if [[ -f $inc/module.modulemap && -f $inc/bridging.modulemap ]] && grep -q Swift
     echo "{\"version\":0,\"roots\":[{\"type\":\"file\",\"name\":\"$inc/module.modulemap\",\"external-contents\":\"$PWD/.empty\"}]}" > .overlay.json
     args=(-vfsoverlay "$PWD/.overlay.json")
 fi
-swiftc "${args[@]}" -module-cache-path "${CACHE:-$PWD/.cache}" -target arm64-apple-macos13.0 -Osize main.swift Pointer.swift Motion.swift Control.swift Link.swift Pair.swift UI.swift Session.swift -o "$app/Contents/MacOS/FlyKeys"
+swiftc "${args[@]}" -module-cache-path "${CACHE:-$PWD/.cache}" -target arm64-apple-macos13.0 -Osize main.swift Edges.swift EdgeSettings.swift Timing.swift Pointer.swift Motion.swift Control.swift Link.swift Pair.swift UI.swift Session.swift -o "$app/Contents/MacOS/FlyKeys"
 bash sign.sh "$app"
 codesign --verify --deep --strict "$app"
 ln -sfn /Applications build/Applications

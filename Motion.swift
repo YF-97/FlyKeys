@@ -26,13 +26,70 @@ struct Motion {
     }
 }
 
+struct Datagram {
+    let frame:Data, arrival:Double
+}
+
+// Authenticate off the UI thread. Deliver immediately on an empty queue.
+// A burst that accumulates during a busy run loop needs only one wakeup.
+final class MotionInbox {
+    private let lock=NSLock()
+    private var batch=[Datagram]()
+    func append(_ d:Datagram)->Bool {
+        lock.lock();defer{lock.unlock()}
+        // The stream also carries cumulative checkpoints. Bound memory if
+        // the UI is completely stalled instead of scheduling unlimited work.
+        if batch.count==64 {batch.removeFirst()}
+        batch.append(d)
+        return batch.count==1
+    }
+    func take()->[Datagram] {
+        lock.lock();defer{lock.unlock()}
+        let frames=batch;batch=[]
+        return frames
+    }
+}
+private final class DatagramReader {
+    private let queue=DispatchQueue(label:"studio.yunfei.motion.rx",qos:.userInteractive)
+    private let inbox=MotionInbox()
+    private let key:SymmetricKey, c:NWConnection
+    private let deliver:([Datagram])->Void
+    private let ended:()->Void
+    init(_ c:NWConnection,_ key:SymmetricKey,deliver:@escaping ([Datagram])->Void,ended:@escaping ()->Void) {
+        self.key=key;self.c=c;self.deliver=deliver;self.ended=ended
+    }
+    func start() {
+        c.start(queue:queue)
+        read()
+    }
+    func cancel(){c.cancel()}
+    private func read(){
+        c.receiveMessage{ [weak self] data,_,_,error in
+            guard let self else{return}
+            let t=ProcessInfo.processInfo.systemUptime
+            guard error==nil,let data,data.count==70,
+                  let box=try? ChaChaPoly.SealedBox(combined:data),
+                  let plain=try? ChaChaPoly.open(box,using:self.key),
+                  plain.first==10,plain[9]==11 else{
+                self.c.cancel()
+                DispatchQueue.main.async {self.ended()}
+                return
+            }
+            if self.inbox.append(Datagram(frame:plain,arrival:t)) {
+                DispatchQueue.main.async {self.deliver(self.inbox.take())}
+            }
+            self.read()
+        }
+    }
+}
+
 // One fresh key per TLS connection. UDP only carries authenticated motion.
 // The ordered transport remains usable without any datagram support.
 final class MotionChannel {
-    private var server:NWListener?, tx:NWConnection?, rx:NWConnection?
+    private var server:NWListener?, tx:NWConnection?, rx:DatagramReader?
     private var key=SymmetricKey(size:.bits256)
     private var txReady=false, closed=false
-    var accepted:(Data)->Void={_ in}
+    var accepted:([Datagram])->Void={_ in}
     var sendOffer:(Data)->Void={_ in}
     var negotiated=false, lastAck = -10.0
     private var params:NWParameters {
@@ -49,24 +106,14 @@ final class MotionChannel {
         }
         s.newConnectionHandler={ [weak self] c in
             guard let self,!self.closed,self.rx==nil else{c.cancel();return}
-            self.rx=c
-            c.start(queue:.main)
-            self.read(c)
+            let reader=DatagramReader(c,self.key,deliver:{[weak self] batch in
+                guard let self,!self.closed else{return}
+                self.accepted(batch)
+            },ended:{[weak self] in self?.rx=nil})
+            self.rx=reader
+            reader.start()
         }
         s.start(queue:.main)
-    }
-    private func read(_ c:NWConnection){
-        c.receiveMessage{[weak self,weak c] data,_,_,error in
-            guard let self,!self.closed,let c,self.rx===c else{return}
-            guard error==nil,let data,data.count==70,
-                  let box=try? ChaChaPoly.SealedBox(combined:data),
-                  let plain=try? ChaChaPoly.open(box,using:self.key),
-                  plain.first==10,plain[9]==11 else{
-                c.cancel();self.rx=nil;return
-            }
-            self.accepted(plain)
-            if !self.closed {self.read(c)}
-        }
     }
     func connect(_ offer:Data,_ endpoint:NWEndpoint?){
         guard !closed,tx==nil,offer.count==35,case let .hostPort(h,_)=endpoint,

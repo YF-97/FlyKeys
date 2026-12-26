@@ -24,8 +24,15 @@ import Network
             client.connect(d,.hostPort(host:"127.0.0.1",port:48576))
             send(frame)
         }
-        server.accepted={d in
-            precondition(d==frame)
+        let box=MotionInbox()
+        for i in 0..<1000 {
+            precondition(box.append(Datagram(frame:frame,arrival:Double(i))) == (i==0))
+        }
+        let bunch=box.take()
+        precondition(bunch.map{$0.arrival}==(936..<1000).map(Double.init) && box.take().isEmpty)
+        precondition(box.append(Datagram(frame:frame,arrival:1001)))
+        server.accepted={batch in
+            precondition(batch.count==1 && batch[0].frame==frame)
             print("encrypted UDP loopback passed")
             client.close();server.close();exit(0)
         }

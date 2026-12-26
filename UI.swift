@@ -18,7 +18,7 @@ extension Tool {
     }
     @objc func settings(){
         if panel == nil {
-            let w=NSWindow(contentRect:NSRect(x:0,y:0,width:444,height:380),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
+            let w=NSWindow(contentRect:NSRect(x:0,y:0,width:538,height:568),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
             w.title="云飞键鼠  ·  "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
             w.collectionBehavior=[.moveToActiveSpace,.fullScreenAuxiliary]
             w.isReleasedWhenClosed=false;w.center()
@@ -30,32 +30,34 @@ extension Tool {
                 let b=NSButton(title:name,target:self,action:action);add(b,x,y,width,32)
             }
             summary.font = .systemFont(ofSize:16,weight:.semibold)
-            add(summary,22,328,406,32)
-            button("主机 · 发现平板",#selector(connectPeer),18,286,150)
-            button("平板 · 等待主机",#selector(listen),170,286,150)
+            add(summary,22,520,492,32)
+            button("主机 · 发现平板",#selector(connectPeer),18,480,175)
+            button("平板 · 等待主机",#selector(listen),195,480,175)
             connectionButton.bezelStyle = .rounded
             connectionButton.target=self;connectionButton.action=#selector(toggleConnection)
-            add(connectionButton,323,286,100,32)
-            add(NSTextField(labelWithString:"本机地址"),22,246,70)
+            add(connectionButton,372,480,148,32)
+            add(NSTextField(labelWithString:"本机地址"),22,439,70)
             ipLabel.isSelectable=true;ipLabel.lineBreakMode = .byTruncatingTail
-            add(ipLabel,96,246,246)
-            button("复制",#selector(copyIP),346,246,77)
+            add(ipLabel,96,439,330)
+            button("复制",#selector(copyIP),443,439,77)
             address.placeholderString="自动发现失败时，可粘贴平板 IPv4"
-            add(address,22,210,293)
-            button("直连",#selector(direct),320,208,103)
-            add(NSTextField(labelWithString:"跨屏位置"),22,163,75)
-            direction.addItems(withTitles:["右侧外沿","左侧外沿"])
-            direction.target=self;direction.action=#selector(changeSide)
-            add(direction,97,168,130)
+            add(address,22,404,391)
+            button("直连",#selector(direct),417,402,103)
+            let separator=NSBox();separator.boxType = .separator;add(separator,22,380,494,1)
+            let title=NSTextField(labelWithString:"主机跨屏")
+            title.font = .systemFont(ofSize:14,weight:.semibold);add(title,22,352,255,24)
             rates.addItems(withTitles:[50,75,100,125,150,200].map{"移速 \($0)%"})
             rates.target=self;rates.action=#selector(changeSpeed)
-            add(rates,240,168,130)
+            edgeUI.install(self,add)
+            let rule=NSBox();rule.boxType = .separator;add(rule,22,130,494,1)
             showIcon.target=self;showIcon.action=#selector(toggleIcon)
-            add(showIcon,22,126,260)
-            add(NSTextField(labelWithString:"隐藏后，重新打开应用即可回到设置。"),22,98,400)
-            add(NSTextField(labelWithString:"主机快捷键    ⌃⌥Esc 收回    ·    ⌃⌥, 设置"),22,69,410)
-            button("忘记配对",#selector(forget),170,18,135)
-            button("退出",#selector(quit),318,18,105)
+            add(showIcon,22,64,215)
+            let hiddenNote=NSTextField(labelWithString:"隐藏后，重新打开应用即可进入设置")
+            hiddenNote.font = .systemFont(ofSize:12);hiddenNote.textColor = .secondaryLabelColor
+            add(hiddenNote,239,62,279)
+            add(NSTextField(labelWithString:"主机  ⌃⌥Esc 收回   ·   ⌃⌥, 设置"),22,16,277)
+            button("忘记配对",#selector(forget),305,17,120)
+            button("退出",#selector(quit),428,17,92)
         }
         refresh()
         guard let w=panel else{return}
@@ -95,10 +97,13 @@ extension Tool {
         connectionItem.title=connectionTitle
         connectionButton.title=connectionTitle
         ipLabel.stringValue=addresses()
-        direction.selectItem(at:right ? 0:1)
+        renderEdges()
         rates.selectItem(at:[50,75,100,125,150,200].firstIndex(of:Int(speed*100)) ?? 2)
         showIcon.state=prefs.bool(forKey:"hidden") ? .off:.on
         bar.isVisible=showIcon.state == .on
+        refreshIcon()
+    }
+    func refreshIcon(){
         if let image=NSImage(systemSymbolName:remote ? "cursorarrow.rays":"computermouse",accessibilityDescription:"云飞键鼠"){
             if online {
                 let green=NSImage(size:image.size)
@@ -120,7 +125,6 @@ extension Tool {
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{settings();return true}
     @objc func copyIP(){NSPasteboard.general.clearContents();NSPasteboard.general.setString(addresses(),forType:.string)}
     @objc func toggleIcon(){prefs.set(showIcon.state == .off,forKey:"hidden");refresh()}
-    @objc func changeSide(){right=direction.indexOfSelectedItem==0;prefs.set(!right,forKey:"left");refresh()}
     @objc func changeSpeed(){speed=Double([50,75,100,125,150,200][rates.indexOfSelectedItem])/100;prefs.set(speed,forKey:"speed")}
     @objc func direct(){
         let ip=address.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)

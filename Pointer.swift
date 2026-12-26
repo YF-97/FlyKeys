@@ -32,7 +32,26 @@ final class CursorShield {
         previous=nil
     }
     var focused:Bool { NSApp.isActive && window.isKeyWindow }
-    func cursorAbsent()->Bool {
+}
+// AppKit and the handoff state stay on the main thread. A slow enumeration
+// can never queue a second periodic scan, or complete into another turn.
+final class VisibilityProbe {
+    private let queue=DispatchQueue(label:"studio.yunfei.cursor",qos:.userInitiated)
+    private var running=false
+    func request(_ done:@escaping (Bool,Double)->Void) {
+        guard !running else{return}
+        running=true
+        queue.async {
+            let start=now()
+            let hidden=Self.cursorAbsent()
+            let cost=now()-start
+            DispatchQueue.main.async {
+                self.running=false
+                done(hidden,cost)
+            }
+        }
+    }
+    static func cursorAbsent()->Bool {
         guard let rows=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]], !rows.isEmpty else{return false}
         let level=Int(CGWindowLevelForKey(.cursorWindow))
         return !rows.contains {($0["kCGWindowLayer"] as? Int)==level && ($0["kCGWindowAlpha"] as? Double ?? 1)>0}
@@ -46,10 +65,11 @@ extension Tool {
         if !receiver,let p=CGEvent(source:nil)?.location {armIfInside(p)}
     }
     func armIfInside(_ p:CGPoint){
-        armed=bounds.contains{p.y >= $0.minY && p.y < $0.maxY && p.x >= $0.minX+12 && p.x < $0.maxX-12}
+        armed=screens.contains{route.direction.armedInside($0.box,p)}
     }
     func beginCapture(_ b:CGRect,_ p:CGPoint){
-        parked=CGPoint(x:right ? b.maxX-2:b.minX+2,y:clamp(floor(p.y),b.minY+26,b.maxY-26))
+        let origin=side.start(b)
+        parked=side.point(b,clamp(floor(side.along(p)),origin+26,origin+side.length(b)-26),inset:2)
         preparing=true;bufferedDelta = .zero;corrections=0
         let n=turn.id
         DispatchQueue.main.async { [weak self,weak activeLink=link] in
@@ -58,7 +78,7 @@ extension Tool {
             let deadline=now()+0.45
             let timer=Timer(timeInterval:0.008,repeats:true){[weak self] timer in
                 guard let self,self.remote,!self.receiver else{timer.invalidate();return}
-                if !self.preparing {self.checkPointer();return}
+                if !self.preparing {self.timing.tick(now());self.checkPointer();return}
                 if now()>deadline {
                     controlLog.error("capture failed: foreground=\(self.shield.focused) hidden=\(self.hiddenByUs)")
                     self.leave();return
@@ -68,12 +88,18 @@ extension Tool {
                     guard CGAssociateMouseAndMouseCursorPosition(0) == .success,
                           CGWarpMouseCursorPosition(self.parked) == .success,self.hidePointer() else{self.leave();return}
                 }
-                guard self.shield.cursorAbsent() else{return}
-                self.preparing=false
-                self.safeAt=now()
-                self.nextVisibilityCheck=now()+0.1
-                controlLog.notice("foreground confirmed; cursor layer absent")
-                self.startTransfer(b,p)
+                self.probe.request { [weak self,weak activeLink] hidden,cost in
+                    guard let self,let activeLink,self.link===activeLink,self.remote,
+                          self.turn.id==n,self.preparing else{return}
+                    self.timing.probe.add(cost)
+                    guard hidden,self.shield.focused,now()<=deadline else{return}
+                    self.preparing=false
+                    guard self.locked() else{self.leave();return}
+                    self.safeAt=now()
+                    self.nextVisibilityCheck=now()+0.1
+                    controlLog.notice("foreground confirmed; cursor layer absent")
+                    self.startTransfer(b,p)
+                }
             }
             self.cursorTimer=timer
             RunLoop.main.add(timer,forMode:.common)
@@ -85,11 +111,23 @@ extension Tool {
     }
     func checkPointer(){
         guard remote,!receiver,!preparing else{return}
-        if !shield.focused || (now()>=nextVisibilityCheck && !shield.cursorAbsent()){
+        if !shield.focused || now()>nextVisibilityCheck+0.25 {
             controlLog.error("focus or visibility changed; release")
             releaseControl();return
         }
-        if now()>=nextVisibilityCheck {nextVisibilityCheck=now()+0.1}
+        if now()>=nextVisibilityCheck {
+            let n=turn.id
+            probe.request { [weak self,weak activeLink=link] hidden,cost in
+                guard let self,let activeLink,self.link===activeLink,self.remote,
+                      self.turn.id==n,!self.preparing else{return}
+                self.timing.probe.add(cost)
+                guard hidden,self.shield.focused,now()<=self.nextVisibilityCheck+0.25 else{
+                    controlLog.error("cursor visible or probe overdue; release")
+                    self.releaseControl();return
+                }
+                self.nextVisibilityCheck=now()+0.1
+            }
+        }
         guard !locked() else{return}
         corrections+=1
         if corrections==1 {controlLog.notice("local cursor drift detected; reasserting lock")}
@@ -102,7 +140,8 @@ extension Tool {
         }
     }
     func allowPress(_ e:CGEvent)->Bool {
-        guard !turn.pending,now()>=safeAt,locked(),shield.cursorAbsent() else{
+        // Never authorize a button-down from a cached asynchronous observation.
+        guard !turn.pending,now()>=safeAt,locked(),VisibilityProbe.cursorAbsent(),locked() else{
             blockedButton=e.getIntegerValueField(.mouseEventButtonNumber)
             controlLog.error("unsafe click blocked; returning to host")
             releaseControl()
@@ -123,9 +162,9 @@ extension Tool {
         channel=MotionChannel()
         guard receiver else{return}
         channel.sendOffer={ [weak l] d in l?.send(d) }
-        channel.accepted={ [weak self,weak l] d in
+        channel.accepted={ [weak self,weak l] batch in
             guard let self,let l,self.link===l,self.online,self.remote else{return}
-            self.receiveControl(d)
+            self.acceptMotion(batch)
             if now()-self.channel.lastAck>0.4 {
                 self.channel.lastAck=now();l.send(Data([13]))
             }
@@ -133,6 +172,8 @@ extension Tool {
         channel.listen()
     }
     func moveRemote(_ dx:Double,_ dy:Double){
+        let start=now()
+        defer {timing.send.add(now()-start)}
         guard channel.negotiated else{link?.send(turn.wrap(frame(2,dx,dy)));return}
         let d=turn.wrap(motion.add(dx,dy))
         pendingMove=d

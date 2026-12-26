@@ -92,7 +92,7 @@ extension Tool {
                 l.send(Data([8,3]))
                 DispatchQueue.main.asyncAfter(deadline:.now()+3){[weak self,weak l] in
                     guard let self,let l,self.link===l,!self.compatible else{return}
-                    self.stop();self.status="请两端都打开 0.3 版";self.refresh()
+                    self.stop();self.status="请确认两端版本兼容";self.refresh()
                 }
             }
             self.refresh()
@@ -129,15 +129,15 @@ extension Tool {
         }
     }
     func detach(){
-        compatible=false
+        compatible=false;supportsVertical=false;hideHints()
         releaseControl()
         revealPointer()
         turn=Handoff()
         removeTap()
-        armed=false;blockedButton=nil
+        armed=false;blockedButton=nil;withheldButtons.removeAll()
         channel.close()
         resetMotion()
-        let old=link;link=nil;old?.receive={_ in};old?.close();rtt="—";ping=0
+        let old=link;link=nil;old?.receive={_ in};old?.close();rtt="—";pings.removeAll()
         if let a=prompt {panel?.endSheet(a.window)}
         prompt=nil;candidate=nil;exchange=nil;localOK=false;otherOK=false
         retry=now()+1
@@ -171,7 +171,8 @@ extension Tool {
         }
         if now()-l.last > (candidate != nil ? 90:(l.ready && secret != nil ? 3:8)) {l.close();return}
         if online && !receiver {
-            ping=now()
+            guard pings.count<6 else{l.close();return}
+            pings.append(now())
             l.send(Data([5]))
         }
     }

@@ -31,11 +31,3 @@ struct Exchange{
         return (d,SHA256.hash(data:d).prefix(4).map{String(format:"%02X",$0)}.joined())
     }
 }
-func edge(_ p:CGPoint,_ dx:Double,_ screens:[CGRect],_ right:Bool)->CGRect? {
-    guard right ? dx>0:dx<0 else{return nil}
-    return screens.first { b in
-        let x=right ? b.maxX:b.minX
-        guard p.y>=b.minY,p.y<b.maxY,abs(p.x-x)<=3 else{return false}
-        return !screens.contains{$0.contains(CGPoint(x:x+(right ? 1:-1),y:p.y))}
-    }
-}

@@ -10,6 +10,11 @@ import Network
     static let one=Exchange(), two=Exchange()
     static func main() throws{
         let rects=[CGRect(x:0,y:0,width:2304,height:1296),CGRect(x:-1512,y:1025,width:1512,height:982),CGRect(x:2304,y:-241,width:1080,height:1920)]
+        let screens=rects.enumerated().map{Monitor(id:String($0.offset),name:"",box:$0.element)}
+        func edge(_ p:CGPoint,_ dx:Double,_ boxes:[CGRect],_ right:Bool)->CGRect? {
+            Portal.build(screens,Route(side:right ? 1:-1,lower:0,upper:100),protectCorners:true)
+                .first{$0.hit(p,dx,0)}?.display.box
+        }
         precondition(edge(CGPoint(x:2303,y:500),12,rects,true)==nil)
         precondition(edge(CGPoint(x:3382,y:500),12,rects,true)==rects[2])
         precondition(edge(CGPoint(x:-1512,y:1210),-5,rects,false)==rects[1])

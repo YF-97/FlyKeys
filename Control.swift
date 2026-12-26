@@ -50,8 +50,12 @@ extension Tool {
     }
     func localPadEvent(_ e:CGEvent)->Bool{
         if e.getIntegerValueField(.eventSourceUserData)==injected{return false}
-        // Local clicks take precedence. End the remote turn before delivering them.
+        let button=e.getIntegerValueField(.mouseEventButtonNumber)
+        if ups.contains(e.type),withheldButtons.remove(button) != nil {return true}
+        if downs.contains(e.type) {withheldButtons.remove(button)}
+        // Esc is always available locally, even when click takeover is disabled.
         if remote {
+            if downs.contains(e.type) && !localTakeover {withheldButtons.insert(button);return true}
             if downs.contains(e.type) || (e.type == .keyDown && e.getIntegerValueField(.keyboardEventKeycode)==53) {
                 controlLog.notice("pad local takeover")
                 releaseControl()
@@ -67,15 +71,16 @@ extension Tool {
         if kind==1 && receiver {
             guard payload.count==17,turn.accept(n) else{return}
             let p=coords(payload)
-            guard p.y.isFinite,p.x.isFinite else{releaseControl();return}
+            guard let direction=Side(wire:p.x),!direction.vertical || supportsVertical,p.y.isFinite else{releaseControl();return}
+            timing=TurnTiming()
             resetMotion()
-            right=p.x>0;area=CGDisplayBounds(CGMainDisplayID())
-            pos=CGPoint(x:right ? area.minX+5:area.maxX-6,y:area.minY+clamp(p.y,0,1)*(area.height-1))
+            side=direction;area=CGDisplayBounds(CGMainDisplayID())
+            pos=side.entry(area,p.y)
             revealPointer()
             guard CGWarpMouseCursorPosition(pos) == .success else{releaseControl();return}
             link?.send(turn.wrap(Data([7])))
             controlLog.notice("pad accepted \(n)")
-            refresh();return
+            refreshIcon();return
         }
         guard remote,turn.id==n else{return}
         if kind==4 {leave();return}
