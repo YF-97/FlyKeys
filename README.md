@@ -1,6 +1,6 @@
 <div align="center">
-  <img src="Artwork/FlyKeys.iconset/icon_256x256.png" width="116" alt="云飞键鼠图标">
-  <h1>云飞键鼠 · FlyKeys</h1>
+  <img src="Artwork/FlyKeys.iconset/icon_256x256.png" width="116" alt="飞鼠图标">
+  <h1>飞鼠 · FlyKeys</h1>
   <p><strong>鼠标滑到平板上，键盘也跟着过去。</strong></p>
   <p>Swift 原生应用 · 约 1.42 MiB · 局域网直连 · ARM64 macOS</p>
   <p><a href="https://github.com/YF-97/FlyKeys/releases/download/v0.4.1/FlyKeys-0.4.1-arm64.dmg"><strong>下载 macOS 安装包</strong></a>　·　<a href="https://github.com/YF-97/FlyKeys/releases/latest">版本说明与校验文件</a>　·　<a href="#快速上手">快速上手</a></p>
@@ -62,7 +62,7 @@ CPU 和内存数据来自 0.3.3，0.4.1 尚未复测。测试主机为 Apple M1 
 
 ## 快速上手
 
-1. 两端下载同一个 [FlyKeys DMG](https://github.com/YF-97/FlyKeys/releases/download/v0.4.1/FlyKeys-0.4.1-arm64.dmg)，将「云飞键鼠」拖进「应用程序」，分别打开。
+1. 两端下载同一个 [FlyKeys DMG](https://github.com/YF-97/FlyKeys/releases/download/v0.4.1/FlyKeys-0.4.1-arm64.dmg)，将「飞鼠」拖进「应用程序」，分别打开。
 2. 在系统提示时允许「辅助功能」和「局域网」。主机还需要「输入监控」。授权后按提示重开应用。
 3. 接收端选「平板 · 等待主机」，有实体键鼠的一端选「主机 · 发现平板」。仅在自己发起连接、两端字符一致时点允许。
 4. 在主机设置里选择平板所在方向，默认在右边。把鼠标滑过主机的外沿试试。松开鼠标按键和修饰键，从平板的入口边缘反向滑回。
@@ -71,7 +71,7 @@ CPU 和内存数据来自 0.3.3，0.4.1 尚未复测。测试主机为 Apple M1 
 | --- | --- |
 | 紧急收回键鼠 | 主机按 Control + Option + Esc |
 | 打开设置 | 点菜单栏图标，或连接后在主机按 Control + Option + 逗号 |
-| 隐藏图标后找回设置 | 从「应用程序」重新打开云飞键鼠 |
+| 隐藏图标后找回设置 | 从「应用程序」重新打开飞鼠 |
 | 暂停与恢复 | 「停止连接」后，在同一端点「立即连接」 |
 | 调整平板移速 | 主机设置中可选 50%～200% |
 

@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")"
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)
 mkdir -p build
-app=build/云飞键鼠.app
+app=build/飞鼠.app
 mkdir -p "$app/Contents/MacOS"
 cp Info.plist "$app/Contents/"
 mkdir -p "$app/Contents/Resources"
@@ -21,6 +21,6 @@ codesign --verify --deep --strict "$app"
 ln -sfn /Applications build/Applications
 mkdir -p dist
 cp 使用说明.txt build/
-hdiutil create -ov -volname 云飞键鼠 -srcfolder build -format UDZO "dist/FlyKeys-${version}-arm64.dmg"
+hdiutil create -ov -volname 飞鼠 -srcfolder build -format UDZO "dist/FlyKeys-${version}-arm64.dmg"
 hdiutil verify "dist/FlyKeys-${version}-arm64.dmg"
 (cd dist && shasum -a 256 "FlyKeys-${version}-arm64.dmg" > "FlyKeys-${version}-arm64.dmg.sha256")

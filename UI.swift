@@ -6,7 +6,7 @@ final class ConnectionButton:NSButton {
 extension Tool {
     func editMenu(){
         let main=NSMenu()
-        let appItem=main.addItem(withTitle:"云飞键鼠",action:nil,keyEquivalent:"")
+        let appItem=main.addItem(withTitle:"飞鼠",action:nil,keyEquivalent:"")
         let am=NSMenu();appItem.submenu=am
         am.addItem(withTitle:"退出",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         let ed=main.addItem(withTitle:"编辑",action:nil,keyEquivalent:"")
@@ -19,7 +19,7 @@ extension Tool {
     @objc func settings(){
         if panel == nil {
             let w=NSWindow(contentRect:NSRect(x:0,y:0,width:538,height:568),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
-            w.title="云飞键鼠  ·  "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
+            w.title="飞鼠  ·  "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
             w.collectionBehavior=[.moveToActiveSpace,.fullScreenAuxiliary]
             w.isReleasedWhenClosed=false;w.center()
             panel=w
@@ -87,7 +87,7 @@ extension Tool {
         let settingsItem=menu.addItem(withTitle:"设置…",action:#selector(openSettingsFromMenu),keyEquivalent:",")
         settingsItem.target=self
         menu.addItem(.separator())
-        menu.addItem(withTitle:"退出云飞键鼠",action:#selector(quit),keyEquivalent:"q").target=self
+        menu.addItem(withTitle:"退出飞鼠",action:#selector(quit),keyEquivalent:"q").target=self
         bar.menu=menu
     }
     func refresh(){
@@ -104,7 +104,7 @@ extension Tool {
         refreshIcon()
     }
     func refreshIcon(){
-        if let image=NSImage(systemSymbolName:remote ? "cursorarrow.rays":"computermouse",accessibilityDescription:"云飞键鼠"){
+        if let image=NSImage(systemSymbolName:remote ? "cursorarrow.rays":"computermouse",accessibilityDescription:"飞鼠"){
             if online {
                 let green=NSImage(size:image.size)
                 green.lockFocus()
