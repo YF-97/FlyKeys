@@ -3,7 +3,7 @@
   <h1>飞鼠 · FlyKeys</h1>
   <p><strong>鼠标滑到平板上，键盘也跟着过去。</strong></p>
   <p>Swift 原生应用 · 约 1.42 MiB · 局域网直连 · ARM64 macOS</p>
-  <p><a href="https://github.com/YF-97/FlyKeys/releases/download/v0.4.1/FlyKeys-0.4.1-arm64.dmg"><strong>下载 macOS 安装包</strong></a>　·　<a href="https://github.com/YF-97/FlyKeys/releases/latest">版本说明与校验文件</a>　·　<a href="#快速上手">快速上手</a></p>
+  <p><a href="https://github.com/YF-97/FlyKeys/releases/download/v0.4.2/FlyKeys-0.4.2-arm64.dmg"><strong>下载 macOS 安装包</strong></a>　·　<a href="https://github.com/YF-97/FlyKeys/releases/latest">版本说明与校验文件</a>　·　<a href="#快速上手">快速上手</a></p>
 </div>
 
 我给小米平板 6S Pro 装上 macOS 之后，桌上就多了一台能独立干活的电脑。可每次想在平板上搜个东西、回条消息，还得把手从 Mac 的键鼠上挪开。
@@ -15,6 +15,10 @@ FlyKeys 最初为小米平板 6S Pro（sheng）通过 [UniXNU](https://github.co
 > **两台设备都要运行 ARM64 版 macOS 13 或更高版本。** 小米平板的原生 Android / HyperOS 不能直接安装这个 DMG。FlyKeys 不包含系统移植工具。
 
 我在 Mac 和小米平板 6S Pro 之间试了这一版，鼠标滑过去、再滑回来，手感很丝滑。
+
+### 0.4.2 更新
+
+- 应用名称由「云飞键鼠」正式更名为「飞鼠」，保留原有应用标识、签名身份与配对协议，可直接兼容旧版配对记录。
 
 ### 0.4.1 改进了什么
 
@@ -31,12 +35,12 @@ FlyKeys 最初为小米平板 6S Pro（sheng）通过 [UniXNU](https://github.co
 
 | 项目 | 实测值 |
 | --- | ---: |
-| 0.4.1 DMG 下载大小 | 1,490,664 字节，约 1.42 MiB |
-| 0.4.1 应用包内文件合计 | 1,422,097 字节，约 1.36 MiB |
+| 0.4.2 DMG 下载大小 | 1,494,205 字节，约 1.42 MiB |
+| 0.4.2 应用包内文件合计 | 1,422,139 字节，约 1.36 MiB |
 | 0.3.3 已连接待机 CPU | 平均 0.46%，采样范围 0.1%～0.7% |
 | 0.3.3 已连接待机内存 | 约 33 MB |
 
-CPU 和内存数据来自 0.3.3，0.4.1 尚未复测。测试主机为 Apple M1 Pro，macOS 26.5.2，连接运行 macOS 的小米平板 6S Pro。用 macOS 的 `top` 每秒采样一次，跳过首帧，统计主机端 FlyKeys 进程的 30 个样本。期间保持连接，没有跨屏操作。持续移动、拖拽时的占用会变化，表中也没有计入平板端的资源消耗。
+CPU 和内存数据来自 0.3.3，0.4.2 尚未复测。测试主机为 Apple M1 Pro，macOS 26.5.2，连接运行 macOS 的小米平板 6S Pro。用 macOS 的 `top` 每秒采样一次，跳过首帧，统计主机端 FlyKeys 进程的 30 个样本。期间保持连接，没有跨屏操作。持续移动、拖拽时的占用会变化，表中也没有计入平板端的资源消耗。
 
 ## 用起来有什么不同？
 
@@ -62,7 +66,7 @@ CPU 和内存数据来自 0.3.3，0.4.1 尚未复测。测试主机为 Apple M1 
 
 ## 快速上手
 
-1. 两端下载同一个 [FlyKeys DMG](https://github.com/YF-97/FlyKeys/releases/download/v0.4.1/FlyKeys-0.4.1-arm64.dmg)，将「飞鼠」拖进「应用程序」，分别打开。
+1. 两端下载同一个 [FlyKeys DMG](https://github.com/YF-97/FlyKeys/releases/download/v0.4.2/FlyKeys-0.4.2-arm64.dmg)，将「飞鼠」拖进「应用程序」，分别打开。
 2. 在系统提示时允许「辅助功能」和「局域网」。主机还需要「输入监控」。授权后按提示重开应用。
 3. 接收端选「平板 · 等待主机」，有实体键鼠的一端选「主机 · 发现平板」。仅在自己发起连接、两端字符一致时点允许。
 4. 在主机设置里选择平板所在方向，默认在右边。把鼠标滑过主机的外沿试试。松开鼠标按键和修饰键，从平板的入口边缘反向滑回。
@@ -90,7 +94,7 @@ CPU 和内存数据来自 0.3.3，0.4.1 尚未复测。测试主机为 Apple M1 
 下载 DMG 和同名 `.sha256` 文件，放到同一目录后运行
 
 ```bash
-shasum -a 256 -c FlyKeys-0.4.1-arm64.dmg.sha256
+shasum -a 256 -c FlyKeys-0.4.2-arm64.dmg.sha256
 ```
 
 ## 从源码构建
