@@ -5,7 +5,24 @@ final class CaptureWindow:NSWindow {
     override var canBecomeKey:Bool {true}
     override var canBecomeMain:Bool {false}
 }
+final class LockView:NSView {
+    let blank:NSCursor = {
+        let size=NSSize(width:13,height:17)
+        let image=NSImage(size:size)
+        image.lockFocus()
+        NSColor.clear.setFill()
+        NSRect(origin:.zero,size:size).fill(using:.copy)
+        image.unlockFocus()
+        return NSCursor(image:image,hotSpot:NSPoint(x:6,y:8))
+    }()
+    override func resetCursorRects(){addCursorRect(bounds,cursor:blank)}
+}
 final class CursorShield {
+    let surface=LockView(frame:NSRect(x:0,y:0,width:16,height:16))
+    var pushed=false
+    var renewAt=0.0
+    var extraHide=false
+    var parkOrigin=CGPoint.zero
     let window=CaptureWindow(contentRect:NSRect(x:0,y:0,width:16,height:16),styleMask:.borderless,backing:.buffered,defer:false)
     var previous:NSRunningApplication?
     init(){
@@ -13,7 +30,8 @@ final class CursorShield {
         window.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle,.transient]
         window.level = .floating
         window.hasShadow=false;window.isOpaque=false
-        window.backgroundColor = .clear
+        window.contentView=surface
+        window.backgroundColor = NSColor.black.withAlphaComponent(0.01)
         window.isExcludedFromWindowsMenu=true
     }
     func show(at point:CGPoint) {
@@ -22,9 +40,11 @@ final class CursorShield {
         previous=NSWorkspace.shared.frontmostApplication
         NSApp.activate(ignoringOtherApps:true)
         window.makeKeyAndOrderFront(nil)
+        surface.blank.push();pushed=true;renewAt=now()+0.25
     }
     func close(){
         let restore=NSApp.isActive
+        if pushed {NSCursor.setHiddenUntilMouseMoves(false);NSCursor.pop();pushed=false}
         window.orderOut(nil)
         if restore,let previous,previous.processIdentifier != ProcessInfo.processInfo.processIdentifier {
             previous.activate(options:[])
@@ -87,8 +107,10 @@ extension Tool {
         armed=screens.contains{route.direction.armedInside($0.box,p)}
     }
     func beginCapture(_ b:CGRect,_ p:CGPoint){
-        let origin=side.start(b)
-        parked=side.point(b,clamp(floor(side.along(p)),origin+26,origin+side.length(b)-26),inset:2)
+        // Keep the hidden cursor out of Dock, hot corners and menu tracking.
+        parked=CGPoint(x:floor(b.midX),y:floor(b.midY))
+        recoveryUntil=0;rehid=false
+        shield.parkOrigin=parked
         preparing=true;corrections=0
         let n=turn.id
         DispatchQueue.main.async { [weak self,weak activeLink=link] in
@@ -107,6 +129,8 @@ extension Tool {
                     guard CGAssociateMouseAndMouseCursorPosition(0) == .success,
                           CGWarpMouseCursorPosition(self.parked) == .success,self.hidePointer() else{self.leave();return}
                 }
+                self.shield.surface.blank.set()
+                NSCursor.setHiddenUntilMouseMoves(true)
                 self.probe.request { [weak self,weak activeLink] hidden,cost in
                     guard let self,let activeLink,self.link===activeLink,self.remote,
                           self.turn.id==n,self.preparing else{return}
@@ -131,13 +155,21 @@ extension Tool {
     }
     func lockFresh()->Bool {
         let t=now()
-        return hiddenByUs && t<=nextVisibilityCheck+0.25 && t<=lastPositionCheck+0.15
+        return hiddenByUs && (recoveryUntil==0 || t<=recoveryUntil) && t<=nextVisibilityCheck+0.25 && t<=lastPositionCheck+0.15
     }
     func checkPointer(){
         guard remote,!receiver,!preparing else{return}
         guard shield.focused,lockFresh() else{
             controlLog.error("focus changed or pointer check overdue; release")
             releaseControl();return
+        }
+        if now()>=shield.renewAt {
+            shield.renewAt=now()+0.20
+            parked.x = parked.x==shield.parkOrigin.x ? shield.parkOrigin.x+1:shield.parkOrigin.x
+            guard CGAssociateMouseAndMouseCursorPosition(0) == .success,
+                  CGWarpMouseCursorPosition(parked) == .success else{releaseControl();return}
+            shield.surface.blank.set()
+            NSCursor.setHiddenUntilMouseMoves(true)
         }
         pollPosition()
         if now()>=nextVisibilityCheck {
@@ -146,13 +178,45 @@ extension Tool {
                 guard let self,let activeLink,self.link===activeLink,self.remote,
                       self.turn.id==n,!self.preparing else{return}
                 self.timing.probe.add(cost)
-                guard hidden,self.shield.focused,now()<=self.nextVisibilityCheck+0.25 else{
-                    controlLog.error("cursor visible or probe overdue; release")
+                guard self.shield.focused,self.lockFresh() else{
+                    controlLog.error("focus lost or probe overdue")
                     self.releaseControl();return
+                }
+                if !hidden {
+                    self.recoverVisibility()
+                    return
+                }
+                if self.recoveryUntil>0 {
+                    guard self.locked() else{self.releaseControl();return}
+                    self.recoveryUntil=0
+                    if !self.turn.pending {
+                        for input in self.waitingInput.take(){self.forward(input)}
+                    }
+                    controlLog.notice("cursor hidden again; resumed")
                 }
                 self.nextVisibilityCheck=now()+0.1
             }
         }
+    }
+    // A single WindowServer sample can catch a transient cursor layer.
+    // Freeze forwarding until a new sample confirms hiding and position.
+    func recoverVisibility(){
+        if recoveryUntil==0 {
+            recoveryUntil=now()+0.10;rehid=false
+            controlLog.notice("cursor layer detected; verifying")
+        } else if !rehid {
+            rehid=true
+            shield.surface.blank.set()
+            NSCursor.setHiddenUntilMouseMoves(true)
+            if !shield.extraHide {
+                shield.extraHide = CGDisplayHideCursor(CGMainDisplayID()) == .success
+            }
+            guard CGAssociateMouseAndMouseCursorPosition(0) == .success,
+                  CGWarpMouseCursorPosition(parked) == .success else{
+                releaseControl();return
+            }
+        }
+        nextVisibilityCheck=now()+0.012
     }
     func pollPosition(){
         guard now()-lastPositionCheck>=0.005 else{return}
@@ -182,7 +246,7 @@ extension Tool {
         // Never authorize a button-down from a cached asynchronous observation.
         let start=now()
         defer {timing.press.add(now()-start)}
-        guard !turn.pending,now()>=safeAt,lockFresh(),locked(),VisibilityProbe.cursorAbsent(),locked(),lockFresh() else{
+        guard recoveryUntil==0,!turn.pending,now()>=safeAt,lockFresh(),locked(),VisibilityProbe.cursorAbsent(),locked(),lockFresh() else{
             blockedButton=e.getIntegerValueField(.mouseEventButtonNumber)
             controlLog.error("unsafe click blocked; returning to host")
             releaseControl()
@@ -193,8 +257,12 @@ extension Tool {
     func unlock(){
         cursorTimer?.invalidate();cursorTimer=nil
         CGAssociateMouseAndMouseCursorPosition(1)
-        preparing=false;lockRevision &+= 1
+        recoveryUntil=0;preparing=false;lockRevision &+= 1
         CGWarpMouseCursorPosition(anchor)
+        if shield.extraHide {
+            CGDisplayShowCursor(CGMainDisplayID())
+            shield.extraHide=false
+        }
         revealPointer()
         shield.close()
         controlLog.notice("lock corrections=\(self.corrections)")

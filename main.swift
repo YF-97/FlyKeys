@@ -44,6 +44,7 @@ final class Tool:NSObject,NSApplicationDelegate {
     var pings=[Double]()
     var turn=Handoff(),hiddenByUs=false,compatible=false,paused=true
     var remote:Bool {turn.active}
+    var recoveryUntil=0.0,rehid=false
     var preparing=false,waitingInput=TransferBuffer(),ackDeadline=0.0,nextVisibilityCheck=0.0
     let positionProbe=PositionProbe()
     var lastPositionCheck=0.0,lockRevision:UInt64=0
@@ -177,7 +178,7 @@ final class Tool:NSObject,NSApplicationDelegate {
             guard types.contains(t),let bytes=e.data else{releaseControl();return true}
             input = .event(bytes as Data)
         }
-        if turn.pending || preparing {
+        if turn.pending || preparing || recoveryUntil>0 {
             if !waitingInput.append(input) {releaseControl()}
         } else {
             forward(input)
@@ -203,7 +204,7 @@ final class Tool:NSObject,NSApplicationDelegate {
         } else if reply.count != 1 {releaseControl();return}
         turn.acknowledge()
         timing.confirmed=now()
-        for input in waitingInput.take(){forward(input)}
+        if recoveryUntil==0 {for input in waitingInput.take(){forward(input)}}
         controlLog.notice("host acknowledged \(self.turn.id)")
     }
     func enter(_ b:CGRect,_ p:CGPoint)->Bool{
