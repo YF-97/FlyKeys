@@ -92,7 +92,8 @@ extension Tool {
                 l.send(Data([8,3]))
                 DispatchQueue.main.asyncAfter(deadline:.now()+3){[weak self,weak l] in
                     guard let self,let l,self.link===l,!self.compatible else{return}
-                    self.stop();self.status="请确认两端版本兼容";self.refresh()
+                    controlLog.error("handshake timeout; retaining role and retrying")
+                    l.close()
                 }
             }
             self.refresh()
@@ -137,7 +138,7 @@ extension Tool {
         armed=false;blockedButton=nil;withheldButtons.removeAll();withheldEscape=false
         channel.close()
         resetMotion()
-        let old=link;link=nil;old?.receive={_ in};old?.close();rtt="—";pings.removeAll()
+        let old=link;link=nil;old?.receive={_ in};old?.close();rtt="—";pings.removeAll();repair=TailRepair()
         if let a=prompt {panel?.endSheet(a.window)}
         prompt=nil;candidate=nil;exchange=nil;localOK=false;otherOK=false
         retry=now()+1
@@ -161,7 +162,13 @@ extension Tool {
         start(mode,prefs.string(forKey:"direct") ?? "")
     }
     func tick(){
-        guard !paused else{return}
+        guard !paused,!sleeping else{return}
+        if online,let tap,!CGEvent.tapIsEnabled(tap:tap) {
+            releaseControl()
+            CGEvent.tapEnable(tap:tap,enable:true)
+            if !CGEvent.tapIsEnabled(tap:tap) {link?.close();return}
+            rearm()
+        }
         guard let l=link else{
             if now()>retry && !role.isEmpty {
                 if readSecret() != secret {resetNetwork();begin()}
@@ -171,6 +178,17 @@ extension Tool {
         }
         if now()-l.last > (candidate != nil ? 90:(l.ready && secret != nil ? 3:8)) {l.close();return}
         if online && !receiver {
+            if firstReadyAt>0 {
+                let t=now()
+                settledTicks=t-previousTick<0.60 ? settledTicks+1:0
+                previousTick=t
+                if t>=firstReadyAt && settledTicks>=2 {
+                    firstReadyAt = -1
+                    rearm()
+                    status="平板已连接";refresh()
+                    controlLog.notice("host ready after startup")
+                }
+            }
             guard pings.count<6 else{l.close();return}
             pings.append(now())
             l.send(Data([5]))

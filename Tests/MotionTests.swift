@@ -3,8 +3,31 @@ import Network
 @main struct MotionTests {
     static let server=MotionChannel(),client=MotionChannel()
     static func main(){
+        let portrait=CGRect(x:-1080,y:-420,width:1080,height:1920)
+        for side in Side.allCases {
+            for i in 0..<Int(side.length(portrait)) {
+                let p=side.point(portrait,side.start(portrait)+Double(i),inset:0)
+                for retry in [false,true] {
+                    let q=side.hostLock(portrait,p,nudge:retry)
+                    precondition(abs(side.axis(q)-side.edge(portrait))==2)
+                    precondition(portrait.contains(q) && abs(q.x-p.x)<=3 && abs(q.y-p.y)<=3)
+                }
+            }
+        }
+        print("12000 portrait lock positions passed")
         var t=Motion(),r=Motion()
+        var repair=TailRepair()
         let first=t.add(4,2)
+        repair.sent(first,at:1)
+        precondition(repair.take(at:1.01,idle:0.01)==nil)
+        repair.observe(0.08,at:1.1)
+        repair.sent(first,at:1.12)
+        precondition(repair.take(at:1.121,idle:0.001)==nil)
+        precondition(repair.take(at:1.13,idle:0.01)==first)
+        precondition(repair.take(at:1.14,idle:0.01)==nil)
+        repair.sent(first,at:3.2)
+        precondition(repair.take(at:3.21,idle:0.01)==nil)
+        print("adaptive tail repair passed")
         _=t.add(8,-4)
         let third=t.add(10,6)
         precondition(r.read(third)==CGPoint(x:22,y:4))

@@ -52,6 +52,24 @@ struct Motion {
     }
 }
 
+// Retransmit only the tail of a burst. Same sequence, so a receiver
+// that got the original never applies a second movement or velocity update.
+struct TailRepair {
+    private var until=0.0
+    private var snapshot:Data?
+    mutating func observe(_ rtt:Double,at t:Double) {
+        if rtt>=0.025 {until=t+2}
+    }
+    mutating func sent(_ frame:Data?,at t:Double) {
+        snapshot=t<until ? frame:nil
+    }
+    mutating func take(at t:Double,idle:Double)->Data? {
+        guard idle>=0.006 else{return nil}
+        defer {snapshot=nil}
+        return t<until && idle<0.020 ? snapshot:nil
+    }
+}
+
 struct Datagram {
     let frame:Data, arrival:Double
 }

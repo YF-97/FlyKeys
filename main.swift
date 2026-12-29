@@ -42,16 +42,36 @@ final class Tool:NSObject,NSApplicationDelegate {
     var timing=TurnTiming()
     let probe=VisibilityProbe()
     var pings=[Double]()
-    var turn=Handoff(),hiddenByUs=false,compatible=false,paused=true
+    var repair=TailRepair(),warmAfter=0.0
+    func prewarm(_ p:CGPoint,_ dx:Double,_ dy:Double){
+        guard armed,now()>warmAfter,pings.isEmpty,let link,
+              let portal=portals.first(where:{
+                  $0.stripe(80).contains(p) && ($0.side.vertical ? dy:dx)*$0.side.sign>0 &&
+                  abs($0.side.edge($0.display.box)-$0.side.axis(p))>3
+              }) else{return}
+        warmAfter=now()+0.65
+        pings.append(now());link.send(Data([5]))
+        // No focus, cursor or control change before crossing.
+        shield.place(portal.side.hostLock(portal.display.box,p))
+    }
+    var turn=Handoff(),hideDepth=0,hiddenDisplay:CGDirectDisplayID=CGMainDisplayID(),compatible=false,paused=true
+    var hiddenByUs:Bool {hideDepth>0}
     var remote:Bool {turn.active}
-    var recoveryUntil=0.0,rehid=false,warpedLockAt = -10.0
-    var preparing=false,waitingInput=TransferBuffer(),ackDeadline=0.0,nextVisibilityCheck=0.0
+    var recoveryUntil=0.0,rehid=false,warpedLockAt = -10.0,keepAliveWarpAt = -10.0
+    var lastCorrection=0.0
+    var firstReadyAt=0.0,settledTicks=0,previousTick=0.0
+    var sleeping=false,entryTravel=0.0
+    var earlyReply:Data?
+    var preparing=false,waitingInput=TransferBuffer(),ackDeadline=0.0,nextVisibilityCheck=0.0,lastProbeHidden=true
     let positionProbe=PositionProbe()
     var lastPositionCheck=0.0,lockRevision:UInt64=0
     lazy var shield=CursorShield()
     var safeAt=0.0,blockedButton:Int64?
     var channel=MotionChannel(),motion=Motion(),pendingMove:Data?,checkpoint:DispatchWorkItem?
     var lastCheckpoint=0.0,armed=false,parked=CGPoint.zero,cursorTimer:Timer?,corrections=0
+    var renderTimer:Timer?,keepAliveTimer:Timer?,lastMotionSent=0.0
+    var shown=CGPoint.zero,lastArrival=0.0,renderLast=0.0
+    var vel=CGPoint.zero,velBasePos=CGPoint.zero,velBaseTime=0.0
     var tapSource:CFRunLoopSource?
     var lastToggle = -10.0
     var anchor=CGPoint.zero, pos=CGPoint.zero, area=CGRect.zero
@@ -73,6 +93,8 @@ final class Tool:NSObject,NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification:Notification){
         editMenu()
         setupStatusMenu()
+        _ = enableBackgroundCursor()
+        setSuppressionInterval(0.0001)
         if let mode=prefs.string(forKey:"role"){prefs.set(mode,forKey:"lastRole")}
         else if prefs.string(forKey:"lastRole")==nil && readSecret() != nil && prefs.string(forKey:"ip") != nil {
             prefs.set("host",forKey:"lastRole")
@@ -89,12 +111,21 @@ final class Tool:NSObject,NSApplicationDelegate {
         let timer=Timer(timeInterval:0.5,repeats:true){[weak self] _ in self?.tick()}
         RunLoop.main.add(timer,forMode:.common)
         NotificationCenter.default.addObserver(self,selector:#selector(screensChanged),name:NSApplication.didChangeScreenParametersNotification,object:nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(resumeWake),name:NSWorkspace.didWakeNotification,object:nil)
         NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(resetSleep),name:NSWorkspace.willSleepNotification,object:nil)
     }
     @objc func screensChanged(){
         loadDisplays()
     }
-    @objc func resetSleep(){resetNetwork()}
+    @objc func resetSleep(){sleeping=true;resetNetwork()}
+    @objc func resumeWake(){
+        sleeping=false
+        firstReadyAt=0
+        loadDisplays()
+        guard !paused else{return}
+        retry=now()+0.5
+        controlLog.notice("wake: rebuilding paired session")
+    }
     func applicationWillTerminate(_ notification:Notification){shutdown()}
     @objc func quit(){NSApp.terminate(nil)}
     func access(_ host:Bool)->Bool{
@@ -132,9 +163,27 @@ final class Tool:NSObject,NSApplicationDelegate {
         let dx=e.getDoubleValueField(.mouseEventDeltaX)
         let dy=e.getDoubleValueField(.mouseEventDeltaY)
         // Parking the cursor moves it by hundreds of points. WindowServer can
-        // report that warp as a mouse move with a large negative delta. It is
-        // our own pointer maintenance, never input from the other computer.
-        if t == .mouseMoved && now()-warpedLockAt < 0.012 {return true}
+        // report that warp as a mouse move with a large negative delta, and
+        // may deliver it tens of milliseconds late. Filter by the event's own
+        // timestamp, and never queue pre-lock motion while preparing.
+        if moves.contains(t) && remote {
+            let eventTime = e.timestamp>0 ? Double(e.timestamp)*1e-9 : now()
+            if preparing {
+                // Only real inward progress before the first cursor warp.
+                let step=(side.vertical ? dy:dx)*side.sign*speed
+                if warpedLockAt<0,eventTime>=timing.started,step>0,step<=64,entryTravel<96 {
+                    let delta=min(step,96-entryTravel)
+                    entryTravel+=delta
+                    let axis=delta*side.sign
+                    if !waitingInput.append(.move(side.vertical ? 0:axis,side.vertical ? axis:0)) {releaseControl()}
+                }
+                return true
+            }
+            if eventTime <= warpedLockAt + 0.030 {return true}
+            // Only a plain move can be the echo of the 1 px keep-alive warp;
+            // a held-button drag must never be filtered, however slow.
+            if t == .mouseMoved,eventTime <= keepAliveWarpAt + 0.015 && abs(dx)<=2 && abs(dy)<=2 {return true}
+        }
         if let button=blockedButton,e.getIntegerValueField(.mouseEventButtonNumber)==button {
             if ups.contains(t){blockedButton=nil;return true}
             if downs.contains(t){blockedButton=nil}
@@ -151,7 +200,8 @@ final class Tool:NSObject,NSApplicationDelegate {
             }
         }
         if !remote {
-            guard t == .mouseMoved,online,canCross else{return false}
+            guard t == .mouseMoved,online,firstReadyAt<0,canCross else{return false}
+            prewarm(e.location,dx,dy)
             updateHints(e.location)
             if !armed {armIfInside(e.location);return false}
             guard now()>ignoreUntil,
@@ -201,13 +251,18 @@ final class Tool:NSObject,NSApplicationDelegate {
         case let .move(dx,dy):moveRemote(dx,dy)
         case let .event(bytes):
             flushMotion()
+            repair.sent(nil,at:now())
             motion.advance()
             link?.send(turn.wrap(Data([3])+bytes))
         }
     }
     func confirmTransfer(_ reply:Data) {
-        guard turn.pending,!preparing else{return}
-        guard now()<=ackDeadline,locked(),lockFresh() else{releaseControl();return}
+        guard turn.pending else{return}
+        if preparing {earlyReply=reply;return}
+        guard now()<=ackDeadline,locked(),lockFresh() else{
+            controlLog.error("ack rejected: expired or local lock invalid")
+            releaseControl();return
+        }
         if supportsTrace && reply.count==17 {
             let spec=coords(reply)
             guard let trace=ReturnTrace(side:side,position:spec.x,length:spec.y) else{releaseControl();return}
@@ -216,13 +271,16 @@ final class Tool:NSObject,NSApplicationDelegate {
         turn.acknowledge()
         timing.confirmed=now()
         if recoveryUntil==0 {for input in waitingInput.take(){forward(input)}}
+        startHostKeepAlive()
         controlLog.notice("host acknowledged \(self.turn.id)")
     }
     func enter(_ b:CGRect,_ p:CGPoint)->Bool{
-        hideHints()
         timing=TurnTiming();timing.started=now()
+        hideHints()
         anchor=side.point(b,side.along(p),inset:24)
+        _ = hidePointer()
         resetMotion()
+        entryTravel=0
         turn.initiate()
         beginCapture(b,p)
         return true
@@ -237,7 +295,6 @@ final class Tool:NSObject,NSApplicationDelegate {
             controlLog.error("handoff timeout")
             self.releaseControl()
         }
-        DispatchQueue.main.async{self.refreshIcon()}
     }
     func leave(){
         guard remote else{return}
@@ -245,6 +302,7 @@ final class Tool:NSObject,NSApplicationDelegate {
         timing.log(receiver)
         resetMotion();turn.end();ignoreUntil=now()+0.25
         if receiver {
+            stopRenderer()
             for (_,e) in held {
                 if e.type != .flagsChanged {e.type = .keyUp}
                 e.flags=[];post(e)
@@ -257,6 +315,7 @@ final class Tool:NSObject,NSApplicationDelegate {
                 CGWarpMouseCursorPosition(CGPoint(x:area.maxX-1,y:area.midY))
             }
         } else {
+            stopHostKeepAlive()
             unlock()
         }
         refreshIcon()
@@ -270,7 +329,12 @@ final class Tool:NSObject,NSApplicationDelegate {
             link?.send(Data([15,1]))
             rearm()
             if let link {configureMotion(link)}
-            status=receiver ? "主机已连接":"平板已连接"
+            if !receiver && firstReadyAt==0 {
+                firstReadyAt=now()+3.5
+                previousTick=now();settledTicks=0
+                _=shield.window
+            }
+            status=receiver ? "主机已连接":(firstReadyAt>0 ? "已连接 · 正在准备跨屏":"平板已连接")
             if receiver {_=hidePointer()}
             controlLog.notice("connected pad=\(self.receiver)")
             refresh();return
@@ -287,36 +351,30 @@ final class Tool:NSObject,NSApplicationDelegate {
         if k==6 && !receiver {
             guard !pings.isEmpty else{return}
             let elapsed=now()-pings.removeFirst()
+            repair.observe(elapsed,at:now())
             if remote {timing.heartbeat.add(elapsed)}
-            if elapsed>0.04 {controlLog.notice("heartbeat RTT ms=\(Int(elapsed*1000))")}
+            if elapsed>0.04 || UserDefaults.standard.bool(forKey:"traceRTT") {controlLog.notice("heartbeat RTT ms=\(Int(elapsed*1000))")}
             rtt=String(format:"%.1f",elapsed*1000)
             summary.stringValue=status+"   "+rtt+" ms"
             return
         }
         receiveControl(d)
     }
-    // Only collapse posts already waiting together. Apply all deltas in order
-    // so clamps, a reversal or a return across the seam are never skipped.
+    // Commit authoritative positions as datagrams arrive. The cursor is drawn
+    // by a steady local timer (renderTick), never by network arrival times.
     func acceptMotion(_ batch:[Datagram]){
-        let merge=batch.count>1 && buttons.isEmpty && held.isEmpty
-        let origin=pos
-        var accepted=0
         let started=now()
         for item in batch {
             timing.delivery.add(started-item.arrival)
             guard let (n,d)=Handoff.parse(item.frame),turn.id==n,d.first==11 || supportsTrace,let delta=motion.read(d) else{continue}
             guard applyMotion(delta,crossed:motion.crossed) else{return}
-            if !merge {postMove(delta)}
-            accepted+=1
+            lastArrival=item.arrival
+            noteVelocity(item.arrival)
         }
-        if merge && accepted>0 {
-            timing.merged+=accepted-1
-            postMove(CGPoint(x:pos.x-origin.x,y:pos.y-origin.y))
-        }
-        if accepted>0 {timing.inject.add(now()-started)}
+        timing.inject.add(now()-started)
     }
     func applyMotion(_ v:CGPoint,crossed:Bool=false)->Bool {
-        timing.received(now())
+        if v.x != 0 || v.y != 0 {timing.received(now())}
         pos.x+=v.x;pos.y+=v.y
         if buttons.isEmpty && held.isEmpty && (crossed || side.returns(pos,area)) {
             releaseControl();return false
@@ -325,10 +383,11 @@ final class Tool:NSObject,NSApplicationDelegate {
         pos.y=clamp(pos.y,area.minY,area.maxY-1)
         return true
     }
-    func postMove(_ v:CGPoint){
+    func postMove(_ v:CGPoint){postAt(pos,v)}
+    func postAt(_ at:CGPoint,_ v:CGPoint){
         let n=buttons.keys.min() ?? 0
         let kind:CGEventType=buttons.isEmpty ? .mouseMoved:(n==0 ? .leftMouseDragged:n==1 ? .rightMouseDragged:.otherMouseDragged)
-        if let e=CGEvent(mouseEventSource:nil,mouseType:kind,mouseCursorPosition:pos,mouseButton:CGMouseButton(rawValue:UInt32(clamping:n)) ?? .left){
+        if let e=CGEvent(mouseEventSource:nil,mouseType:kind,mouseCursorPosition:at,mouseButton:CGMouseButton(rawValue:UInt32(clamping:n)) ?? .left){
             e.setDoubleValueField(.mouseEventDeltaX,value:v.x)
             e.setDoubleValueField(.mouseEventDeltaY,value:v.y)
             e.flags=ModifierKeys.flags(held)
@@ -342,9 +401,11 @@ final class Tool:NSObject,NSApplicationDelegate {
             guard v.x.isFinite,v.y.isFinite else{return}
             let started=now()
             guard applyMotion(v,crossed:k==16 && motion.crossed) else{return}
+            shown=pos
             postMove(v)
             timing.inject.add(now()-started)
         } else if k==3,let e=CGEvent(withDataAllocator:nil, data:Data(d.dropFirst()) as CFData),types.contains(e.type),!moves.contains(e.type){
+            repair.sent(nil,at:now())
             motion.advance()
             let key=Int(e.getIntegerValueField(.keyboardEventKeycode))
             let button=Int(e.getIntegerValueField(.mouseEventButtonNumber))
@@ -352,6 +413,7 @@ final class Tool:NSObject,NSApplicationDelegate {
             if e.type == .keyUp {held[key]=nil}
             if e.type == .flagsChanged {ModifierKeys.update(e,&held)}
             if downs.contains(e.type) || ups.contains(e.type){
+                shown=pos
                 guard let local=CGEvent(mouseEventSource:nil,mouseType:e.type,mouseCursorPosition:pos,mouseButton:CGMouseButton(rawValue:UInt32(clamping:button)) ?? .left) else{return}
                 local.flags=e.flags
                 local.setIntegerValueField(.mouseEventClickState,value:e.getIntegerValueField(.mouseEventClickState))

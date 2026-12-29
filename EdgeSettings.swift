@@ -183,7 +183,7 @@ extension Tool {
     }
     func updateHints(_ p:CGPoint){
         guard hintEnabled else{return}
-        let near=portals.contains{ $0.stripe(40).contains(p) }
+        let near=portals.contains{ $0.stripe(40).contains(p) && abs($0.side.edge($0.display.box)-$0.side.axis(p))>3 }
         if !near {if !hintWindows.isEmpty {hideHints()};return}
         guard hintWindows.isEmpty else{return}
         let h=CGDisplayBounds(CGMainDisplayID()).height

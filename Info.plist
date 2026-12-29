@@ -4,8 +4,8 @@
 <key>CFBundleExecutable</key><string>FlyKeys</string>
 <key>CFBundleName</key><string>飞鼠</string>
 <key>CFBundleIconFile</key><string>FlyKeys.icns</string>
-<key>CFBundleVersion</key><string>11</string>
-<key>CFBundleShortVersionString</key><string>0.4.4</string>
+<key>CFBundleVersion</key><string>24</string>
+<key>CFBundleShortVersionString</key><string>0.4.19</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSUIElement</key><true/>
 <key>LSMinimumSystemVersion</key><string>13.0</string>

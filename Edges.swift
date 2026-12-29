@@ -28,6 +28,13 @@ enum Side:Int, CaseIterable {
         let a=edge(b)-sign*inset
         return vertical ? CGPoint(x:offset,y:a):CGPoint(x:a,y:offset)
     }
+    // Keep both lock positions beside the exit, even on negative-origin displays.
+    func hostLock(_ b:CGRect,_ p:CGPoint,nudge:Bool=false)->CGPoint {
+        let offset=min(start(b)+length(b)-2,max(start(b)+2,floor(along(p))))
+        // Nudge parallel to the edge so edge events stay within lock tolerance.
+        let step=offset<start(b)+length(b)/2 ? 1.0 : -1.0
+        return point(b,offset+(nudge ? step:0),inset:2)
+    }
     func entry(_ b:CGRect,_ fraction:Double)->CGPoint {
         opposite.point(b,start(b)+min(1,max(0,fraction))*(length(b)-1),inset:Self.entryInset)
     }

@@ -27,18 +27,52 @@ struct Handoff {
         return (n,Data(d.dropFirst(9)))
     }
 }
+// Private CoreGraphics connection property used by Synergy/Deskflow: lets
+// CGDisplayHideCursor/ShowCursor take effect even when another app is active.
+@_silgen_name("_CGSDefaultConnection") private func _CGSDefaultConnection() -> UInt32
+@_silgen_name("CGSSetConnectionProperty") private func CGSSetConnectionProperty(_ cid:UInt32,_ target:UInt32,_ key:CFString,_ value:CFTypeRef) -> CGError
+@_silgen_name("CGSetLocalEventsSuppressionInterval") func setSuppressionInterval(_ interval:Double)
+@_silgen_name("CGCursorIsVisible") func cursorIsVisible() -> Int32
 extension Tool {
-    func hidePointer()->Bool{
-        if hiddenByUs{return true}
-        let result=CGDisplayHideCursor(CGMainDisplayID())
-        hiddenByUs=result == .success
-        if !hiddenByUs {controlLog.error("hide failed: \(result.rawValue)")}
+    @discardableResult
+    func enableBackgroundCursor()->CGError{
+        let key="SetsCursorInBackground" as CFString
+        return CGSSetConnectionProperty(_CGSDefaultConnection(),_CGSDefaultConnection(),key,kCFBooleanTrue)
+    }
+    func displayContaining(_ p:CGPoint)->CGDirectDisplayID {
+        var id:CGDirectDisplayID=CGMainDisplayID()
+        var count:UInt32=0
+        if CGGetDisplaysWithPoint(p,1,&id,&count) == .success,count>0 {return id}
+        return CGMainDisplayID()
+    }
+    func hidePointer(force:Bool=false)->Bool{
+        if !force && hiddenByUs{return true}
+        if hideDepth==0 {
+            let p=CGEvent(source:nil)?.location ?? parked
+            hiddenDisplay=displayContaining(p)
+        }
+        _ = enableBackgroundCursor()
+        // WindowServer occasionally drops a hide request while the pointer is
+        // frozen or the shield window is still taking focus; keep asking until
+        // the cursor reports hidden (bounded) so a dropped request never leaves
+        // the arrow visible on the host screen.
+        for _ in 0..<8 {
+            guard CGDisplayHideCursor(hiddenDisplay) == .success else{break}
+            hideDepth+=1
+            if cursorIsVisible() == 0 {break}
+        }
+        // Re-associating right after the hide call works around WindowServer
+        // ignoring a hide while the pointer is frozen (same as Deskflow).
+        _ = CGAssociateMouseAndMouseCursorPosition(1)
         return hiddenByUs
     }
     func revealPointer(){
         guard hiddenByUs else{return}
-        if CGDisplayShowCursor(CGMainDisplayID()) == .success {hiddenByUs=false}
-        else {controlLog.error("show failed")}
+        while hideDepth>0 {
+            if CGDisplayShowCursor(hiddenDisplay) == .success {hideDepth-=1}
+            else {controlLog.error("show failed display=\(self.hiddenDisplay)");break}
+        }
+        if hideDepth==0 {_ = CGAssociateMouseAndMouseCursorPosition(1)}
     }
     func post(_ e:CGEvent){
         e.setIntegerValueField(.eventSourceUserData,value:injected)
@@ -93,6 +127,7 @@ extension Tool {
             resetMotion()
             side=direction;area=CGDisplayBounds(CGMainDisplayID())
             pos=side.entry(area,p.y)
+            startRenderer()
             revealPointer()
             guard CGWarpMouseCursorPosition(pos) == .success else{releaseControl();return}
             let offset=side.axis(pos)-side.axis(area.origin)
