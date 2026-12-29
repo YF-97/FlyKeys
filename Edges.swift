@@ -4,6 +4,9 @@ import CoreGraphics
 // All geometry uses global Quartz points (positive Y is down), never backing pixels.
 enum Side:Int, CaseIterable {
     case right=1, left = -1, bottom=2, top = -2
+    // Enter this far inside the receiving display. A hand settling at the
+    // edge or a mouse micro-reversal must not immediately send control back.
+    static let entryInset=24.0
     init?(wire:Double) {
         guard let side=Self.allCases.first(where:{Double($0.rawValue)==wire}) else{return nil}
         self=side
@@ -26,7 +29,7 @@ enum Side:Int, CaseIterable {
         return vertical ? CGPoint(x:offset,y:a):CGPoint(x:a,y:offset)
     }
     func entry(_ b:CGRect,_ fraction:Double)->CGPoint {
-        opposite.point(b,start(b)+min(1,max(0,fraction))*(length(b)-1),inset:sign>0 ? 5:6)
+        opposite.point(b,start(b)+min(1,max(0,fraction))*(length(b)-1),inset:Self.entryInset)
     }
     func returns(_ p:CGPoint,_ b:CGRect)->Bool {
         sign>0 ? axis(p)<opposite.edge(b):axis(p)>=opposite.edge(b)

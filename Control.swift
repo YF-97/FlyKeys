@@ -61,17 +61,22 @@ extension Tool {
             withheldEscape=false
         }
         if remote {
-            // The first click takes control only. Do not click the UI under
-            // a pointer positioned by another person, or leak half a drag.
+            // A touchpad can emit stray movement or momentum without an
+            // intentional local action. Swallow it while the host is active.
+            // Only a local click, Esc or a key press may reclaim the pad.
+            if moves.contains(e.type) || e.type == .scrollWheel || ups.contains(e.type) {return true}
             if downs.contains(e.type) {
                 withheldButtons.insert(button)
                 if !localTakeover {return true}
+                controlLog.notice("pad local takeover click")
             } else if escape && e.type == .keyDown {
                 withheldEscape=true
+                controlLog.notice("pad local takeover escape")
+            } else if e.type == .keyDown {
+                controlLog.notice("pad local takeover key")
             } else {
-                return moves.contains(e.type) || e.type == .scrollWheel || ups.contains(e.type)
+                return true
             }
-            controlLog.notice("pad local takeover")
             releaseControl();revealPointer()
             return true
         }
@@ -97,7 +102,10 @@ extension Tool {
             refreshIcon();return
         }
         guard remote,turn.id==n else{return}
-        if kind==4 {leave();return}
+        if kind==4 {
+            controlLog.notice("peer returned control")
+            leave();return
+        }
         if kind==7 && !receiver {confirmTransfer(payload);return}
         if receiver {inject(payload)}
     }

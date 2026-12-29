@@ -44,7 +44,7 @@ final class Tool:NSObject,NSApplicationDelegate {
     var pings=[Double]()
     var turn=Handoff(),hiddenByUs=false,compatible=false,paused=true
     var remote:Bool {turn.active}
-    var recoveryUntil=0.0,rehid=false
+    var recoveryUntil=0.0,rehid=false,warpedLockAt = -10.0
     var preparing=false,waitingInput=TransferBuffer(),ackDeadline=0.0,nextVisibilityCheck=0.0
     let positionProbe=PositionProbe()
     var lastPositionCheck=0.0,lockRevision:UInt64=0
@@ -131,6 +131,10 @@ final class Tool:NSObject,NSApplicationDelegate {
         let t=e.type
         let dx=e.getDoubleValueField(.mouseEventDeltaX)
         let dy=e.getDoubleValueField(.mouseEventDeltaY)
+        // Parking the cursor moves it by hundreds of points. WindowServer can
+        // report that warp as a mouse move with a large negative delta. It is
+        // our own pointer maintenance, never input from the other computer.
+        if t == .mouseMoved && now()-warpedLockAt < 0.012 {return true}
         if let button=blockedButton,e.getIntegerValueField(.mouseEventButtonNumber)==button {
             if ups.contains(t){blockedButton=nil;return true}
             if downs.contains(t){blockedButton=nil}
@@ -163,7 +167,14 @@ final class Tool:NSObject,NSApplicationDelegate {
         }
         if downs.contains(t) && !allowPress(e){return true}
         if !preparing {
-            guard shield.focused,lockFresh() else{releaseControl();return true}
+            guard shield.focused else{
+                controlLog.error("capture lost foreground; returning to host")
+                releaseControl();return true
+            }
+            guard lockFresh() else{
+                controlLog.error("capture lock deadline expired; returning to host")
+                releaseControl();return true
+            }
         }
         let input:TransferInput
         if moves.contains(t) {

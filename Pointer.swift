@@ -126,6 +126,7 @@ extension Tool {
                 }
                 guard self.shield.focused else{return}
                 if !self.hiddenByUs {
+                    self.warpedLockAt=now()
                     guard CGAssociateMouseAndMouseCursorPosition(0) == .success,
                           CGWarpMouseCursorPosition(self.parked) == .success,self.hidePointer() else{self.leave();return}
                 }
@@ -211,6 +212,7 @@ extension Tool {
             if !shield.extraHide {
                 shield.extraHide = CGDisplayHideCursor(CGMainDisplayID()) == .success
             }
+            warpedLockAt=now()
             guard CGAssociateMouseAndMouseCursorPosition(0) == .success,
                   CGWarpMouseCursorPosition(parked) == .success else{
                 releaseControl();return
@@ -225,7 +227,18 @@ extension Tool {
             guard let self,let activeLink,self.link===activeLink,self.remote,!self.preparing,
                   self.turn.id==n,self.lockRevision==revision else{return}
             self.timing.position.add(cost)
-            guard let p,self.shield.focused,self.lockFresh() else{self.releaseControl();return}
+            guard let p else{
+                controlLog.error("position probe unavailable; returning to host")
+                self.releaseControl();return
+            }
+            guard self.shield.focused else{
+                controlLog.error("focus lost during position probe; returning to host")
+                self.releaseControl();return
+            }
+            guard self.lockFresh() else{
+                controlLog.error("position probe deadline expired; returning to host")
+                self.releaseControl();return
+            }
             self.lastPositionCheck=now()
             if abs(p.x-self.parked.x)>1 || abs(p.y-self.parked.y)>1 {self.correctDrift()}
         }
@@ -235,10 +248,15 @@ extension Tool {
         corrections+=1
         if corrections==1 {controlLog.notice("local cursor drift detected; reasserting lock")}
         safeAt=now()+0.10
-        if corrections>4 || !hiddenByUs || !shield.window.isVisible ||
-            CGAssociateMouseAndMouseCursorPosition(0) != .success ||
-            CGWarpMouseCursorPosition(parked) != .success {
+        guard corrections<=4,hiddenByUs,shield.window.isVisible,
+              CGAssociateMouseAndMouseCursorPosition(0) == .success else{
             controlLog.error("lost pointer lock; returning to host")
+            releaseControl()
+            return
+        }
+        warpedLockAt=now()
+        if CGWarpMouseCursorPosition(parked) != .success {
+            controlLog.error("could not reassert pointer lock; returning to host")
             releaseControl()
         }
     }

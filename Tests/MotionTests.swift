@@ -46,6 +46,27 @@ import Network
             precondition(ReturnTrace(side:side,position:0,length:0)==nil)
         }
         print("four-way reversal after loss, reordering, far-edge clamp and event barrier passed")
+        for side in Side.allCases {
+            let screen=CGRect(x:0,y:0,width:1000,height:800)
+            let entry=side.entry(screen,0.5)
+            let start=side.axis(entry)-side.axis(screen.origin)
+            let returnLength=side.vertical ? screen.height:screen.width
+            let expected=side.sign>0 ? Side.entryInset:returnLength-Side.entryInset
+            precondition(abs(start-expected)<0.000001)
+            func reverse(_ amount:Double)->(dx:Double,dy:Double){
+                let signed=side.sign*(-amount)
+                return side.vertical ? (0,signed):(signed,0)
+            }
+            var sender=Motion(),receiver=Motion()
+            sender.trace=ReturnTrace(side:side,position:start,length:returnLength)!
+            let settle=reverse(Side.entryInset-1)
+            let first=sender.add(settle.dx,settle.dy)
+            precondition(receiver.read(first) != nil && !receiver.crossed)
+            let leave=reverse(2)
+            let last=sender.add(leave.dx,leave.dy)
+            precondition(receiver.read(last) != nil && receiver.crossed)
+        }
+        print("four-way entry hysteresis: 23-point settling ignored, deliberate 25-point return accepted")
         let frame=Data([10])+Data(repeating:0,count:8)+newest
         server.sendOffer={d in
             client.connect(d,.hostPort(host:"127.0.0.1",port:48576))
