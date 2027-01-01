@@ -4,6 +4,8 @@
   <p><strong>鼠标滑到平板上，键盘也跟着过去。</strong></p>
   <p>Swift 原生应用 · 约 1.42 MiB · 局域网直连 · ARM64 macOS</p>
   <p><a href="https://github.com/YF-97/FlyKeys/releases/download/v0.4.19/FlyKeys-0.4.19-arm64.dmg"><strong>下载 macOS 安装包</strong></a>　·　<a href="https://github.com/YF-97/FlyKeys/releases/latest">版本说明与校验文件</a>　·　<a href="#快速上手">快速上手</a></p>
+  <a href="https://github.com/YF-97/FlyKeys/releases/download/v0.4.19/FlyKeys-Demo-V6.mp4"><img src="Artwork/FlyKeys-Demo.webp" width="800" alt="飞鼠跨屏动画演示，鼠标从 Mac 滑入平板，键盘随之切换"></a>
+  <p><a href="https://github.com/YF-97/FlyKeys/releases/download/v0.4.19/FlyKeys-Demo-V6.mp4">下载 15 秒演示动画 · 1080p 60 fps · 含音效</a></p>
 </div>
 
 我给小米平板 6S Pro 装上 macOS 之后，桌上就多了一台能独立干活的电脑。可每次想在平板上搜个东西、回条消息，还得把手从 Mac 的键鼠上挪开。
